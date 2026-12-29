@@ -1,5 +1,6 @@
 .venv/
 .env
+sp_api_private_key.pem
 __pycache__/
 *.pyc
 saida/

@@ -17,13 +17,14 @@ Uso:
 import argparse
 import base64
 import csv
+import io
 import json
 import logging
 import os
 import sys
 import time
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
@@ -72,6 +73,8 @@ DATA_KIOSK_REPORT_TYPES = {
 }
 ORDER_TYPE_MONTHLY = "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL"
 ORDER_TYPE_ARCHIVED = "GET_FLAT_FILE_ARCHIVED_ORDERS_DATA_BY_ORDER_DATE"
+AFN_TYPE = "GET_AFN_INVENTORY_DATA"
+AFN_SHEET_TITLE = "AFN (completo)"
 SETTLEMENT_TYPE = "GET_V2_SETTLEMENT_REPORT_DATA_FLAT_FILE_V2"
 SETTLEMENT_FEE_LABELS = {
     "Commission": "Taxa Comissão (referral)",
@@ -83,6 +86,13 @@ SETTLEMENT_FEE_LABELS = {
     "RefundCommission": "Comissão devolvida",
     "ClosingFee": "Taxa de fechamento",
     "Subscription Fee": "Assinatura",
+}
+# Linhas do settlement que são componente de receita/imposto/frete do pedido,
+# NÃO taxa da Amazon (aparecem com order-id + item + SKU e seriam somadas
+# junto com as taxas se não fossem excluídas).
+NON_FEE_DESCRIPTIONS = {
+    "principal", "tax", "shipping", "shippingtax", "giftwrap", "giftwraptax",
+    "promotion", "itempromotion", "shippromotion", "itemprice",
 }
 MARKETPLACE_ID_BR = "A2Q3Y263D00KWC"
 HISTORICO_HEADER = [
@@ -160,7 +170,9 @@ def wait_for_report(reports, report_id, timeout_min, report_type=None):
                     "elegível no período. A Amazon arquiva pedidos algum tempo "
                     "após a venda; lojas novas ou períodos sem vendas retornam vazio."
                 )
-            raise RuntimeError(f"Relatório falhou: status={status}")
+            raise RuntimeError(
+                f"Relatório falhou: status={status}"
+                + (f" (tipo={report_type})" if report_type else ""))
         log.info("status=%s, aguardando...", status)
         time.sleep(10)
     raise TimeoutError(f"Relatório não terminou em {timeout_min} min "
@@ -233,7 +245,7 @@ def wait_for_data_kiosk(kiosk, query_id, timeout_min):
 
 
 def download_data_kiosk_document(kiosk, document_id, private_key):
-    payload = kiosk.get_document(document_id).payload
+    payload = _api_get("getDocument", kiosk.get_document, document_id).payload
     if not private_key:
         raise RuntimeError(
             "Documentos do Data Kiosk (GET_FBA_INVENTORY_DATA) são sempre "
@@ -246,7 +258,8 @@ def download_data_kiosk_document(kiosk, document_id, private_key):
 
 
 def download_report(reports, document_id, private_key=None):
-    payload = reports.get_report_document(document_id).payload
+    payload = _api_get("getReportDocument", reports.get_report_document,
+                       document_id).payload
     if payload.get("encryptionDetails") and not private_key:
         raise RuntimeError("Documento criptografado exige a chave privada "
                            "(defina SP_API_PRIVATE_KEY no .env)")
@@ -264,14 +277,25 @@ def fetch_report_text(report_type, private_key, timeout_min,
             return download_data_kiosk_document(kiosk, document_id, private_key)
         finally:
             kiosk.close()
-    reports, report_id = create_inventory_report(
-        report_type, data_start_time, data_end_time
-    )
-    try:
-        document_id = wait_for_report(reports, report_id, timeout_min, report_type)
-        return download_report(reports, document_id, private_key)
-    finally:
-        reports.close()
+    tentativa = 0
+    while True:
+        reports, report_id = create_inventory_report(
+            report_type, data_start_time, data_end_time
+        )
+        try:
+            document_id = wait_for_report(reports, report_id, timeout_min, report_type)
+            return download_report(reports, document_id, private_key)
+        except RuntimeError as exc:
+            # FATAL é falha de processamento do lado da Amazon: vale recriar o
+            # relatório (até 3 tentativas) antes de desistir da coleta inteira.
+            tentativa += 1
+            if "status=FATAL" not in str(exc) or tentativa >= 3:
+                raise
+            log.warning("%s: relatório FATAL na Amazon, recriando (tentativa %d/3)...",
+                        report_type, tentativa)
+            time.sleep(min(60, 10 * tentativa))
+        finally:
+            reports.close()
 
 
 def detect_delimiter(header_line):
@@ -445,6 +469,7 @@ def parse_settlement_fees(set_texts):
     """
     fees_by_order = {}
     seen = set()
+    skipped_non_fee = 0
     for text in set_texts or []:
         header, rows = parse_flat_file(text)
         idx = {name: i for i, name in enumerate(header)}
@@ -463,6 +488,9 @@ def parse_settlement_fees(set_texts):
             raw_amt = _cell(row, amt_i).strip()
             if not (oid and item and sku and desc and raw_amt):
                 continue
+            if desc.lower() in NON_FEE_DESCRIPTIONS:
+                skipped_non_fee += 1
+                continue
             sig = (oid, item, desc, raw_amt)
             if sig in seen:
                 continue
@@ -474,8 +502,10 @@ def parse_settlement_fees(set_texts):
     fees = {oid: dict(d) for oid, d in fees_by_order.items()}
     n_pedidos = len(fees)
     n_tipos = len({desc for f in fees.values() for desc in f})
-    log.info("Taxas do settlement: %d pedidos com taxa (%d tipos)",
-             n_pedidos, n_tipos)
+    log.info("Taxas do settlement: %d pedidos com taxa (%d tipos)%s",
+             n_pedidos, n_tipos,
+             f"; {skipped_non_fee} linha(s) de receita/imposto ignorada(s)"
+             if skipped_non_fee else "")
     return fees
 
 
@@ -600,6 +630,7 @@ INSTRUCTIONS_LINE = [
     ("", ""),
     ("SIGNIFICADO DAS ABAS", ""),
     ("  Inventario", "listagens ativas do vendedor (SKU, ASIN, preço, estoque, status)"),
+    ("  AFN (completo)", "todo o estoque FBA por SKU/status (disponível, inbound, reservado, inservível) — cobre SKUs que a listagens não traz"),
     ("  Vendas Mensais", "agregado por SKU: unidades, pedidos, bruto, desconto, líquido + linha TOTAL"),
     ("  Todas as Vendas", "detalhe por pedido + colunas de taxas Amazon (do settlement) e Total Taxas"),
     ("  Instruções", "este guia de uso do script"),
@@ -610,6 +641,12 @@ INSTRUCTIONS_LINE = [
     ("Junção", "por ID do pedido — pedidos com 2 SKUs somam as taxas dos itens na linha"),
     ("Limite", "settlements ficam retidos ~90 dias na SP-API; meses antigos podem sair sem colunas de taxa"),
     ("Fora do escopo", "armazenagem, assinatura e publicidade não são taxas por venda e ficam de fora"),
+    ("", ""),
+    ("INVENTÁRIO AFN (COMPLETO)", ""),
+    ("Fonte", "GET_AFN_INVENTORY_DATA (papel 'Amazon Fulfillment')"),
+    ("Por que", "a listagens (GET_MERCHANT_LISTINGS_ALL_DATA) pode omitir SKUs FBA sem oferta ativa; o AFN traz todos"),
+    ("Aba", "AFN (completo) entra no relatório mensal quando o papel está autorizado"),
+    ("Se faltar", "a aba não é criada e o --mensal segue com o inventário da listagens"),
     ("", ""),
     ("PRÓXIMA FUNCIONALIDADE — BAIXAR NOTAS FISCAIS (NF-e)", ""),
     ("Status", "em planejamento — ainda não implementada"),
@@ -700,46 +737,162 @@ def fetch_mensal_data(private_key, timeout_min, start, end):
     ord_text = fetch_report_text(ORDER_TYPE_MONTHLY, private_key, timeout_min,
                                  data_start, data_end)
     log.info("=== TAXAS (SETTLEMENT) ===")
-    set_texts = fetch_settlement_texts(private_key)
-    return inv_text, ord_text, set_texts
+    set_texts = fetch_settlement_texts(private_key, order_text=ord_text)
+    log.info("=== INVENTARIO AFN (COMPLETO) ===")
+    afn_text = None
+    try:
+        afn_text = fetch_report_text(AFN_TYPE, private_key, timeout_min)
+    except Exception as exc:  # noqa: BLE001
+        if "Unauthorized" in str(exc):
+            log.warning("AFN indisponível (papel 'Amazon Fulfillment'): %s",
+                        str(exc)[:120])
+            afn_text = None
+        else:
+            raise
+    return inv_text, ord_text, set_texts, afn_text
 
 
-def fetch_settlement_texts(private_key):
+def order_ids_from_flat_file(text):
+    """Conjunto de amazon-order-id de um relatório de pedidos (None se sem coluna)."""
+    header, rows = parse_flat_file(text)
+    if "amazon-order-id" not in header:
+        return None
+    idx = header.index("amazon-order-id")
+    return {_cell(r, idx).strip() for r in rows if _cell(r, idx).strip()}
+
+
+def _filter_settlement_rows(text, order_ids):
+    """Filtra um settlement flat file mantendo só linhas dos pedidos da janela.
+
+    Devolve "" quando nenhuma linha casa (o documento pertence a outro período).
+    """
+    if not order_ids:
+        return ""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    delimiter = detect_delimiter(lines[0])
+    reader = csv.reader(lines, delimiter=delimiter)
+    try:
+        header = next(reader)
+    except StopIteration:
+        return ""
+    if "order-id" not in header:
+        return ""
+    idx = header.index("order-id")
+    kept = []
+    for row in reader:
+        if not row or not any(c.strip() for c in row):
+            continue
+        if END_REPORT_MARKER in {c.strip() for c in row}:
+            continue
+        if _cell(row, idx).strip() in order_ids:
+            kept.append(row)
+    if not kept:
+        return ""
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(kept)
+    return buf.getvalue()
+
+
+def _diagnose_empty_settlements(reports, marketplace):
+    """Explica por que getReports voltou vazio; nunca levanta exceção."""
+    log.info("Nenhum settlement disponível (ou falta o papel 'Finance and "
+             "Accounting', ou o período saiu da retenção de ~90 dias).")
+    try:
+        probe = reports.get_reports(reportTypes=[SETTLEMENT_TYPE],
+                                    marketplaceIds=[marketplace.marketplace_id],
+                                    pageSize=100)
+        items = (probe.payload or {}).get("reports") or []
+        if items:
+            status = Counter(r.get("processingStatus") for r in items)
+            log.info("Diagnóstico settlement: %d relatório(s) de %s existem sem "
+                     "filtro de status (%s) — investigar status/filtro.",
+                     len(items), SETTLEMENT_TYPE, dict(status))
+        else:
+            log.info("Diagnóstico settlement: getReports respondeu 200 com lista "
+                     "vazia para %s (sem filtro de status). Papel faltando daria "
+                     "403, então a causa provável é a Amazon não ter relatório de "
+                     "settlement gerado/retido para esta conta (retenção ~90 dias).",
+                     SETTLEMENT_TYPE)
+    except Exception as exc:  # noqa: BLE001
+        if "Unauthorized" in str(exc) or "403" in str(exc):
+            log.warning("Diagnóstico settlement: getReports negou acesso (403) — "
+                        "falta o papel 'Finance and Accounting' no app/autorização.")
+        else:
+            log.warning("Diagnóstico settlement falhou: %s", str(exc)[:160])
+
+
+def fetch_settlement_texts(private_key, order_text=None, order_ids=None):
     """Baixa os relatórios de settlement disponíveis (taxas por venda).
 
     A Amazon gera o settlement sozinha (~ a cada 2 semanas) e o relatório fica
     retido por ~90 dias; aqui apenas consultamos e baixamos o que existe.
+    Com order_text/order_ids, cada documento é filtrado para conter só linhas
+    dos pedidos da janela (o cache de um mês não carrega settlements de outros
+    meses). Sem papel 'Finance and Accounting', avisa e devolve o que houver
+    (não aborta a coleta do mês).
     """
     marketplace_name = os.environ.get("SP_API_DEFAULT_MARKETPLACE", "BR")
     marketplace = getattr(Marketplaces, marketplace_name)
     reports = Reports(marketplace=marketplace)
+    if order_ids is None and order_text:
+        order_ids = order_ids_from_flat_file(order_text)
     texts = []
+    total_docs = kept_docs = 0
     try:
         next_token = None
         while True:
-            kwargs = {"reportTypes": [SETTLEMENT_TYPE], "pageSize": 100,
-                      "processingStatuses": ["DONE"]}
             if next_token:
                 kwargs = {"nextToken": next_token}
+            else:
+                kwargs = {"reportTypes": [SETTLEMENT_TYPE],
+                          "processingStatuses": ["DONE"],
+                          "marketplaceIds": [marketplace.marketplace_id],
+                          "pageSize": 100}
             resp = _api_get("getReports", reports.get_reports, **kwargs)
             payload = resp.payload or {}
             items = payload.get("reports") or []
             done = [r for r in items if r.get("reportDocumentId")]
             log.info("Settlement: %d documento(s) disponíveis", len(done))
             for rep in done:
+                total_docs += 1
                 doc_payload = _api_get(
                     "getReportDocument", reports.get_report_document,
                     rep["reportDocumentId"]).payload
-                texts.append(fetch_document(doc_payload, private_key))
+                text = fetch_document(doc_payload, private_key)
+                if order_ids is not None:
+                    text = _filter_settlement_rows(text, order_ids)
+                    if not text:
+                        continue
+                texts.append(text)
+                kept_docs += 1
                 time.sleep(0.25)
             next_token = payload.get("NextToken") or payload.get("nextToken")
-            if not next_token or not done:
+            if not next_token:
                 break
+        if order_ids is not None and total_docs:
+            log.info("Settlement: %d de %d documento(s) contêm pedidos da janela",
+                     kept_docs, total_docs)
+        if not texts:
+            if order_ids is not None and not order_ids:
+                log.info("Settlement: janela sem pedidos — nenhum documento aplicável.")
+            else:
+                _diagnose_empty_settlements(reports, marketplace)
+    except Exception as exc:  # noqa: BLE001
+        if "Unauthorized" in str(exc) or "403" in str(exc):
+            log.warning(
+                "Settlement indisponível: getReports negou acesso (%s). O app (e a "
+                "autorização do vendedor) precisa do papel 'Finance and Accounting' "
+                "para %s — no Developer Console confira/adicionar o papel e refaça "
+                "a autorização se acabou de adicioná-lo.",
+                str(exc)[:100], SETTLEMENT_TYPE)
+            return texts
+        raise
     finally:
         reports.close()
-    if not texts:
-        log.info("Nenhum settlement disponível (ou falta o papel Finance, "
-                 "ou o período saiu da retenção de ~90 dias).")
     return texts
 
 
@@ -747,13 +900,14 @@ def cache_path(start, end):
     return CACHE_DIR / f"cache_mensal_{end.strftime('%Y%m')}{CACHE_EXT}"
 
 
-def save_cache(start, end, inv_text, ord_text, set_texts):
+def save_cache(start, end, inv_text, ord_text, set_texts, afn_text=None):
     payload = {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "inventario": inv_text,
         "pedidos": ord_text,
         "settlements": set_texts or [],
+        "afn": afn_text or None,
     }
     CACHE_DIR.mkdir(exist_ok=True)
     path = cache_path(start, end)
@@ -774,19 +928,24 @@ def load_cache(start, end):
     cache_end = date.fromisoformat(payload["end"])
     log.info("Cache lido: %s a %s (%s)", cache_start, cache_end, path)
     return (cache_start, cache_end, payload["inventario"], payload["pedidos"],
-            payload.get("settlements", []))
+            payload.get("settlements", []), payload.get("afn"))
 
 
-def build_mensal_wb(inv_text, ord_text, start, end, set_texts=None):
+def build_mensal_wb(inv_text, ord_text, start, end, set_texts=None, afn_text=None):
     header, rows = parse_flat_file(inv_text)
     oheader, orows = parse_flat_file(ord_text)
+    afn_header = afn_rows = None
+    if afn_text:
+        afn_header, afn_rows = parse_flat_file(afn_text)
     return build_wb_from_rows(start, end, oheader, orows,
                               inv_header=header, inv_rows=rows,
-                              settlements=set_texts)
+                              settlements=set_texts,
+                              afn_header=afn_header, afn_rows=afn_rows)
 
 
 def build_wb_from_rows(start, end, ord_header, ord_rows,
-                       inv_header=None, inv_rows=None, settlements=None):
+                       inv_header=None, inv_rows=None, settlements=None,
+                       afn_header=None, afn_rows=None):
     wb = Workbook()
     if inv_header is not None:
         append_sheet(wb, "Inventario", inv_header, inv_rows)
@@ -796,6 +955,8 @@ def build_wb_from_rows(start, end, ord_header, ord_rows,
     fees = parse_settlement_fees(settlements)
     append_sales_sheet(wb, period_text, ord_header, ord_rows,
                        fees_by_order=fees)
+    if afn_header is not None:
+        append_sheet(wb, AFN_SHEET_TITLE, afn_header, afn_rows)
     append_instructions_sheet(wb)
     return wb
 
@@ -1077,7 +1238,10 @@ def main():
         else:
             header, rows = fetch_historical_rows(start, end)
             log.info("=== TAXAS (SETTLEMENT) ===")
-            set_texts = fetch_settlement_texts(private_key)
+            oid_idx = header.index("amazon-order-id") if "amazon-order-id" in header else None
+            order_ids = ({_cell(r, oid_idx).strip() for r in rows
+                          if _cell(r, oid_idx).strip()} if oid_idx is not None else None)
+            set_texts = fetch_settlement_texts(private_key, order_ids=order_ids)
             save_historico_cache(start, end, header, rows, set_texts)
             wb = build_wb_from_rows(start, end, header, rows,
                                     settlements=set_texts)
@@ -1090,16 +1254,16 @@ def main():
         start, end = resolve_window(args.start, args.end)
         log.info("Janela de dados: %s a %s", start, end)
         if args.update:
-            _, _, inv_text, ord_text, set_texts = load_cache(start, end)
+            _, _, inv_text, ord_text, set_texts, afn_text = load_cache(start, end)
             wb = build_mensal_wb(inv_text, ord_text, start, end,
-                                 set_texts=set_texts)
+                                 set_texts=set_texts, afn_text=afn_text)
         else:
-            inv_text, ord_text, set_texts = fetch_mensal_data(
+            inv_text, ord_text, set_texts, afn_text = fetch_mensal_data(
                 private_key, args.timeout_min, start, end
             )
-            save_cache(start, end, inv_text, ord_text, set_texts)
+            save_cache(start, end, inv_text, ord_text, set_texts, afn_text)
             wb = build_mensal_wb(inv_text, ord_text, start, end,
-                                 set_texts=set_texts)
+                                 set_texts=set_texts, afn_text=afn_text)
         out_path = args.out or mensal_default_output(end)
         save_workbook(wb, out_path)
         print(out_path)
