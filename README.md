@@ -80,9 +80,16 @@ Baixa o inventário atual + as vendas do mês e grava `relatorio_mensal_<mês>_<
 | Aba | Conteúdo |
 |-----|----------|
 | **Inventario** | Listagens ativas (SKU, ASIN, preço, estoque, status) |
+| **AFN (completo)** | Todo o estoque FBA por SKU/status (disponível, inbound, reservado, inservível) |
 | **Vendas Mensais** | Agregado por SKU (unidades, pedidos, bruto, desconto, líquido) + linha TOTAL |
 | **Todas as Vendas** | Detalhe por pedido (id, data, valor, estado, pagamento) + colunas de taxas Amazon |
 | **Instruções** | Guia de uso embutido na planilha |
+
+> **Inventário completo**: a listagens (`GET_MERCHANT_LISTINGS_ALL_DATA`) pode
+> omitir SKUs FBA sem oferta ativa. O `--mensal` também baixa o
+> `GET_AFN_INVENTORY_DATA` (aba **AFN (completo)**), que traz **todos** os SKUs
+> FBA por status. Exige o papel **Amazon Fulfillment**; sem ele, a aba não é
+> criada e o relatório segue com a listagens.
 
 ## Taxas Amazon por venda (settlement)
 
@@ -92,8 +99,22 @@ As colunas de taxas na aba **Todas as Vendas** vêm do relatório de settlement
 unidade, Financing, chargeback, etc.) somada por ID do pedido, além de
 **Total Taxas Amazon**.
 
+- **Papel obrigatório**: `GET_V2_SETTLEMENT_REPORT_DATA_FLAT_FILE_V2` exige o papel
+  **Finance and Accounting** no app (Developer Console) **e** na autorização do
+  vendedor; depois de adicionar o papel é preciso **refazer a autorização** (novo
+  refresh token). Sem o papel a API responde 403 (`Unauthorized`); nesse caso o
+  `--mensal` avisa e segue sem taxas (não aborta a coleta do mês).
+- **Janela**: cada documento de settlement é filtrado pelas linhas dos pedidos da
+  janela coletada (`amazon-order-id` do relatório de pedidos) — o cache de um mês
+  não carrega settlements de outros meses.
+- **Diagnóstico quando volta vazio**: o log informa se o `getReports` filtrado deu
+  403 (papel), ou se fez um probe sem filtro de status — distinguindo "lista 200
+  vazia" (Amazon não gerou/reteve settlement para a conta nos últimos 90 dias) de
+  "existem relatórios com outro status".
 - **Sinal**: negativo = custo pago; positivo = devolução/ajuste (ex.: comissão devolvida).
 - **Junção**: por `order-id` — pedidos com 2 SKUs somam as taxas dos itens na linha.
+  Linhas de receita/imposto do pedido (`Principal`, `Tax`, `Shipping`, `GiftWrap`,
+  `Promotion`) são ignoradas ao somar taxas.
 - **Limite**: settlements ficam retidos ~90 dias na SP-API; meses antigos (>~3 meses)
   saem **sem** colunas de taxa. Os dados ficam no cache (`settlements`), então o
   `--update` reconstrói com as taxas salvas.
@@ -196,3 +217,20 @@ Painéis incluídos:
 - Pedidos com 2 SKUs contam **1 vez** no total de pedidos.
 - Valores em **BRL** (marketplace BR).
 - O guia embutido também fica na aba **Instruções** dos relatórios mensais.
+
+## Facade do agente e rotina de preço (`scripts/hermes_agent.py`)
+
+Além dos relatórios, o projeto expõe uma **facade única** para o agente Amazon
+(`scripts/hermes_agent.py`, verbos `status`, `meses`, `mes`, `skus`, `produto`,
+`estoque`, `taxas`, `lucro`, `coletar`, `dashboard`). Em 29/12/2026 entraram
+
+- `repasses` — repasses/pagamentos Amazon (`financialEventGroups`) + composição por tipo;
+- `simular <SKU|ASIN> <preço>` — Product Fees + lucro com custo cadastrado;
+- `preco-minimo <SKU|ASIN>` — preço mínimo viável (motor do SSK);
+- `radar <SKU|ASIN>` — ofertas, buy-box e FOEP (destaque);
+- `precificar [--aplicar]` — **rotina de preço**: em destaque sobe R$ 1,00; fora do
+  destaque, alvo é o FOEP; respeita mínimo/máximo da Amazon; ignora SKU sem mínimo
+  e sem BUYABLE. **Dry-run por padrão**; só `--aplicar` envia PATCH de preço.
+
+Detalhes, limites de API e timer de 20 min sugerido:
+[docs/verbos-spapi-e-precificacao.md](docs/verbos-spapi-e-precificacao.md).
