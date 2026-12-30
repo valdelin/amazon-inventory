@@ -234,3 +234,4 @@ Além dos relatórios, o projeto expõe uma **facade única** para o agente Amaz
 
 Detalhes, limites de API e timer de 20 min sugerido:
 [docs/verbos-spapi-e-precificacao.md](docs/verbos-spapi-e-precificacao.md).
+Backlog/roadmap de novas capacidades (pesquisa SP-API): [TODO.md](TODO.md).
