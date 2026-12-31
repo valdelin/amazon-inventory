@@ -45,6 +45,11 @@ Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_ca
   (Product Fees) + armazenagem mensal por volume (dimensões do catálogo ×
   R$ 75 ou 37,50/m³). Custo fixo mensal 150,00 (endereço fiscal SP) no lucro.
   `lucro` dez/2026: bruto R$ 3.200,13 → após fixos R$ 3.050,13 (cobertura 100%).
+- [x] **W1 do roadmap SSK** — `dre` (DRE do mês: impostos Simples Anexo I LC 155
+  via RBT12 / Lucro Presumido, comissões/FBA, CPV, MC, fixos, break-even),
+  `cenario <SKU> [preço]` (sobra, piso, FOEP/buy-box, veredito) e
+  `simular`/`preco-minimo` com imposto automático (`cache/impostos_config.json`);
+  `scripts/dre.py` portado do SSK + 20 testes (67 OK).
 
 ## Pendências operacionais (dependem do dono)
 

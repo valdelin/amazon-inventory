@@ -36,6 +36,14 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
     # custo total por SKU = aquisição (cache/cadastro_custo.csv) + preparo e frete
     # (cache/custo_config.json) + taxas do marketplace (Product Fees: comissão + FBA)
     #   → custo total, sobra e margem %  (+ coluna armaz/mês)
+
+./scripts/hermes_agent.py dre [--mes AAAA-MM]
+    # DRE do mês (portada do SSK consolidated-dre): faturamento → impostos →
+    # comissões/FBA/outras taxas → CPV → preparo+frete → margem de contribuição
+    # → custos fixos → resultado operacional e break-even de faturamento.
+
+./scripts/hermes_agent.py cenario <SKU|ASIN> [preço] [--fbm] [--custo R$] [--imposto %]
+    # cenário de preço: sobra por unidade, piso de equilíbrio, FOEP/buy-box e veredito.
 ```
 
 ## Custo do produto e envios (decisões 31/12/2026)
@@ -94,6 +102,37 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026 (4 custos
   cadastrados, cobertura 100%, com preparo 1,50/un e frete): lucro bruto
   R$ 3.200,13 → **após custos fixos (R$ 150) R$ 3.050,13**.
+
+## Impostos e DRE (W1 — importado do SSK, 31/12/2026)
+
+- **Config por loja**: `cache/impostos_config.json` — `regime` (`simples` =
+  Anexo I comércio LC 155, default; `presumido` = federal 5,93%), `rbt12`
+  explícito (ou somado dos 12 meses anteriores dos caches, com aviso quando
+  faltam meses), `imposto_pct` para alíquota fixa, `icms_st` (remove a parcela de
+  ICMS do DAS), `monofasico` (remove PIS+COFINS).
+- **Simples Anexo I** (`scripts/dre.py`, portado de `simples-nacional.ts`):
+  faixas efetivas — 4,00% até 180k; 5,65% em 360k; 7,58% em 720k; 8,45% em
+  1 mi; 9,94% em 2 mi; 9,55% em 4 mi (6ª faixa, ICMS fora do DAS). Repartição
+  por tributo pelo método do maior resto.
+- **Lucro Presumido (comércio)**: IRPJ 1,20% + CSLL 1,08% + PIS 0,65% + COFINS
+  3,00% = **5,93%** (ICMS não incluído).
+- **`dre`**: faturamento → impostos → comissão Amazon → FBA → outras taxas
+  (settlement) → CPV → insumos (preparo + frete) → margem de contribuição →
+  custos fixos (`custo_config`) → resultado operacional → **break-even de
+  faturamento** (fixos ÷ %MC).
+  - Yomi dez/2026 (4% porque não há RBT12 nos caches → avisa): impostos 315,53;
+    MC 2.884,60 (36,57%); resultado 2.734,60 (34,67%); break-even 410,19.
+  - LLOD dez/2026: Simples 5,87% (RBT12 10/12 meses) → impostos 1.010,97; CPV 0
+    porque os SKUs vendidos não têm custo cadastrado (avisa).
+- **`cenario`**: sobra por unidade a um preço, **piso de equilíbrio**
+  ((custo + FBA) ÷ (1 − comissão% − imposto%)), FOEP/buy-box do ASIN e veredito
+  nos moldes do `scenario-verdict.ts`. Ex.: lixeira a 110 → sobra 20,94 (19,0%),
+  piso 85,07, FOEP 135,62 (destaque NOSSA); cesto a 56 → sobra 4,13 (7,4%),
+  piso 51,08, NO_COMPETING_OFFER.
+- **`simular` e `preco-minimo`** passaram a usar o imposto automático
+  (`--imposto` sobrescreve).
+- **Estimativa** — confirme a alíquota com o contador (ICMS-ST, monofásico,
+  sublimite estadual, início de atividade alteram o valor).
 
 ## Dashboard das duas lojas (`dashboard_lojas.py`)
 

@@ -5,6 +5,9 @@ Objetivo: levar para a facade `scripts/hermes_agent.py`, os caches e os dashboar
 as capacidades do SSK que ainda não existem nos agentes `@amazon` (LLOD) e
 `@amazon-yomi`.
 
+> **Status 31/12/2026: W1 concluída** — 1.1 DRE (`dre`), 1.2 cenário (`cenario`),
+> 1.4 impostos automáticos (`cache/impostos_config.json`) — commit `5d15e06`.
+
 ## O que já veio do SSK (base atual)
 
 | SSK | Nos agentes |
@@ -19,10 +22,10 @@ as capacidades do SSK que ainda não existem nos agentes `@amazon` (LLOD) e
 
 | # | Item | Origem SSK | O que entrega nos agentes | Esforço |
 |---|---|---|---|---|
-| 1.1 | **DRE do mês** | `pricing/consolidated-dre.ts`, `tax-engine.ts`, `simples-nacional.ts` | Verbo `dre [--mes]`: faturamento bruto → impostos (Simples Anexo/alíquota efetiva via RBT12; ou Lucro Presumido) → comissão + FBA → CPV (aquisição + preparo + frete) → margem de contribuição → custos fixos (`custo_config.json`) → resultado e **break-even**. Hoje o `lucro` só dá o bruto sem imposto. | P/M |
-| 1.2 | **Simulador de cenário de preço / buy-box** | `simulator/buybox-simulator.ts`, `repricer-live-model.ts`, `pricing/unit-cost-scenario.ts`, `scenario-verdict.ts` | Verbo `cenario <SKU> <preço>`: sobra a esse preço, break-even, alvo FOEP, veredicto ("subir / manter / descer"). Reusa `radar` + `simular`. | P |
+| 1.1 | **DRE do mês** ✅ | `pricing/consolidated-dre.ts`, `tax-engine.ts`, `simples-nacional.ts` | Verbo `dre [--mes]`: faturamento bruto → impostos (Simples Anexo/alíquota efetiva via RBT12; ou Lucro Presumido) → comissão + FBA → CPV (aquisição + preparo + frete) → margem de contribuição → custos fixos (`custo_config.json`) → resultado e **break-even**. Hoje o `lucro` só dá o bruto sem imposto. | P/M |
+| 1.2 | **Simulador de cenário de preço / buy-box** ✅ | `simulator/buybox-simulator.ts`, `repricer-live-model.ts`, `pricing/unit-cost-scenario.ts`, `scenario-verdict.ts` | Verbo `cenario <SKU> <preço>`: sobra a esse preço, break-even, alvo FOEP, veredito ("subir / manter / descer"). Reusa `radar` + `simular`. | P |
 | 1.3 | **DRE por SKU (cascata do resultado)** | `pricing/dre-engine.ts`, `result-cascade.ts`, `product-results.ts`, `unit-profit.ts` | `lucro --por-sku`: cascata de cada SKU (faturamento → taxas → custo → contribuição) e ranking de lucro. Responde "qual SKU dá lucro de verdade?". | P |
-| 1.4 | **Impostos automáticos** | `pricing/simples-nacional.ts`, `tax-engine.ts` | `simular`/`preco-minimo`/`dre` passam a usar regime de imposto configurado (Simples Nacional por anexo + RBT12; Lucro Presumido) em vez de `--imposto` manual. | P/M |
+| 1.4 | **Impostos automáticos** ✅ | `pricing/simples-nacional.ts`, `tax-engine.ts` | `simular`/`preco-minimo`/`dre` passam a usar regime de imposto configurado (Simples Nacional por anexo + RBT12; Lucro Presumido) em vez de `--imposto` manual. | P/M |
 | 1.5 | **Série diária e "quanto sobrou por R$ 100"** | `orders/results-analytics.tsx`, `results-timeseries.ts`, `orders/quanto-sobrou.tsx` | No dashboard das lojas: gráfico diário do mês com troca de métrica (vendas/pedidos/unidades/ticket) e a quebra "a cada R$ 100 vendidos: custo, taxa, sobra". | P |
 | 1.6 | **Payback por SKU** | `pricing/batch-payback.ts` | Verbo `payback`: quanto falta recuperar do investimento (compra × vendas) por SKU e em dias. | P |
 
