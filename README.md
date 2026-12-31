@@ -233,7 +233,7 @@ Além dos relatórios, o projeto expõe uma **facade única** para o agente Amaz
   destaque, alvo é o FOEP; respeita mínimo/máximo da Amazon; ignora SKU sem mínimo
   e sem BUYABLE. **Dry-run por padrão**; só `--aplicar` envia PATCH de preço.
 - `envios [--atualizar]` — envios FBA (Fulfillment Inbound v0): shipment, SKU, enviado/recebido;
-- `custo [--sku SKU]` — custo total por SKU: aquisição (cadastro) + taxas do marketplace (Product Fees).
+- `custo [--sku SKU]` — custo total por SKU: aquisição (cadastro) + preparo/frete (custo_config) + taxas do marketplace (Product Fees).
 
 Detalhes, limites de API e timer de 20 min sugerido:
 [docs/verbos-spapi-e-precificacao.md](docs/verbos-spapi-e-precificacao.md).

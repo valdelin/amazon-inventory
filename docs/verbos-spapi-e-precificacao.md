@@ -32,10 +32,10 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
     # envios FBA (Fulfillment Inbound v0 getShipments + getShipmentItems): shipment,
     # SKU, enviado/recebido. Lê cache/envios_fba.json; --atualizar busca da SP-API.
 
-./scripts/hermes_agent.py custo [--sku SKU]
-    # custo total por SKU = aquisição (cache/cadastro_custo.csv) + taxas do
-    # marketplace (Product Fees no preço da listagem: comissão + FBA/outras)
-    #   → custo total, sobra e margem %
+./scripts/hermes_agent.py custo [--sku SKU] [--preparo R$] [--frete R$]
+    # custo total por SKU = aquisição (cache/cadastro_custo.csv) + preparo e frete
+    # (cache/custo_config.json) + taxas do marketplace (Product Fees: comissão + FBA)
+    #   → custo total, sobra e margem %  (+ coluna armaz/mês)
 ```
 
 ## Custo do produto e envios (decisões 31/12/2026)
@@ -61,6 +61,13 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   6,90 + 5,85 = 12,75; protetor 15% 14,10 + 13,86 = 27,96; lixeira 12% 13,20 +
   17,86 = 31,06). No `lucro` e no dashboard as taxas vêm do **settlement real**
   do cache (quando existir).
+- **Preparo e frete (config por loja)**: `cache/custo_config.json`
+  (`preparo_un`, `frete_un`; default 0; `--preparo`/`--frete` sobrescrevem na
+  hora) entram no `custo` e no `lucro`. Yomi: **preparo R$ 1,50/un** (prep
+  center SP, informado pelo dono 31/12/2026); **frete ainda 0,00** — NFs de
+  remessa têm frete R$ 0,00 (TEX COURIER, por conta de terceiro) e nos extratos
+  só há Link Logística e Distribuição (R$ 111,93 em 24/09 e R$ 100,00 em
+  01/10/2026) — falta confirmar o valor por envio/unidade.
 - **Armazenagem — não vem no Product Fees**: o `custo` tem a coluna
   `armaz/mês` = volume da **embalagem** (`catalog/2022-04-01` dimensions) × taxa
   BR da sellercentral 200612770 (R$ 75/m³/mês se volume < 0,01 m³; R$ 37,50/m³/mês

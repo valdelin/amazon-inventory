@@ -441,6 +441,21 @@ def v_taxas(a):
     return {"mes": key, "taxas": fe, "total": round(tot, 2)}
 
 
+def _custos_extras():
+    """Custos por unidade além do cadastro: preparo e frete (cache/custo_config.json
+    {"preparo_un": 1.5, "frete_un": 0.0}; opcional, default 0)."""
+    p = ROOT / "cache" / "custo_config.json"
+    out = {"preparo_un": 0.0, "frete_un": 0.0}
+    if p.is_file():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            out["preparo_un"] = float(d.get("preparo_un") or 0.0)
+            out["frete_un"] = float(d.get("frete_un") or 0.0)
+        except (ValueError, TypeError, OSError):
+            pass
+    return out
+
+
 def v_lucro(a):
     idx = index()
     key = norm_month(a.mes if a.mes else "ultimo", idx)
@@ -448,6 +463,8 @@ def v_lucro(a):
     s = m["summary"]
     prods = products_of(m)
     cad = inv.load_cadastro()
+    extras = _custos_extras()
+    extra_un = extras["preparo_un"] + extras["frete_un"]
     fe = fees_of(m["payload"])
     costo_total = 0.0
     cobertos = 0.0
@@ -457,7 +474,7 @@ def v_lucro(a):
         if c is None:
             sem_custo.append(p["sku"])
             continue
-        costo_total += c * p["unidades"]
+        costo_total += (c + extra_un) * p["unidades"]
         cobertos += p["total"]
     taxas = sum(fe.values()) if fe else None
     out = {
@@ -876,6 +893,12 @@ def v_custo(a):
             dims = json.loads(dim_path.read_text(encoding="utf-8")).get("dims") or {}
         except ValueError:
             dims = {}
+    extras = _custos_extras()
+    if getattr(a, "preparo", None) is not None:
+        extras["preparo_un"] = float(a.preparo)
+    if getattr(a, "frete", None) is not None:
+        extras["frete_un"] = float(a.frete)
+    prep_un, frete_un = extras["preparo_un"], extras["frete_un"]
     linhas = []
     for l in listings:
         sku = l["sku"]
@@ -886,15 +909,17 @@ def v_custo(a):
         preco = float(l.get("preco") or 0.0)
         custo = cad.get(sku)
         linha = {"sku": sku, "asin": l.get("asin"), "nome": (l.get("nome") or "")[:60],
-                 "preco": preco, "custo_aquisicao": custo}
+                 "preco": preco, "custo_aquisicao": custo,
+                 "preparo": prep_un, "frete": frete_un}
         if custo is not None and l.get("asin"):
             try:
                 f = spapi.fees_estimate(l["asin"], preco, is_fba=True)
                 linha.update({"comissao": f["comissao"], "fba": f["outras"],
                               "taxas_marketplace": f["total"],
-                              "custo_total": round(custo + f["total"], 2),
-                              "sobra": round(preco - custo - f["total"], 2),
-                              "margem_pct": round(100 * (preco - custo - f["total"]) / preco, 1)
+                              "custo_total": round(custo + prep_un + frete_un + f["total"], 2),
+                              "sobra": round(preco - custo - prep_un - frete_un - f["total"], 2),
+                              "margem_pct": round(100 * (preco - custo - prep_un - frete_un
+                                                         - f["total"]) / preco, 1)
                               if preco else None})
             except spapi.SpApiError as exc:
                 linha["erro_taxas"] = str(exc)
@@ -923,9 +948,10 @@ def v_custo(a):
         except OSError:
             pass
     out = {"mes_referencia_preco": key, "linhas": linhas}
-    print(f"Custo total por SKU — aquisição + taxas do marketplace (preço da listagem de {key})")
-    print(f"  {'SKU':<16} {'preço':>9} {'aquisição':>10} {'comissão':>9} {'FBA':>7} "
-          f"{'armaz/mês':>9} {'custo total':>11} {'sobra':>9} {'margem':>7}")
+    print(f"Custo total por SKU — aquisição + preparo + frete + taxas do marketplace "
+          f"(preço da listagem de {key})")
+    print(f"  {'SKU':<16} {'preço':>9} {'aquisição':>10} {'prep':>6} {'frete':>6} {'comissão':>9} "
+          f"{'FBA':>7} {'armaz/mês':>9} {'custo total':>11} {'sobra':>9} {'margem':>7}")
     for x in linhas:
         if x.get("custo_aquisicao") is None:
             print(f"  {x['sku']:<16} {brl(x['preco']):>9}  sem custo cadastrado")
@@ -938,7 +964,8 @@ def v_custo(a):
             continue
         armz = brl(x["armazenagem_mes"]) if x.get("armazenagem_mes") is not None else "-"
         print(f"  {x['sku']:<16} {brl(x['preco']):>9} {brl(x['custo_aquisicao']):>10} "
-              f"{brl(x['comissao']):>9} {brl(x['fba']):>7} {armz:>9} {brl(x['custo_total']):>11} "
+              f"{brl(x['preparo']):>6} {brl(x['frete']):>6} {brl(x['comissao']):>9} "
+              f"{brl(x['fba']):>7} {armz:>9} {brl(x['custo_total']):>11} "
               f"{brl(x['sobra']):>9} {x['margem_pct']}%")
     print("\nOBS: armazenagem/mês = volume da embalagem (catálogo) × R$ 75/m³ (<0,01 m³) ou "
           "R$ 37,50/m³ (≥0,01 m³) — tabela BR 200612770; >365 dias: +R$ 525/m³. "
@@ -1204,6 +1231,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--todos", action="store_true", help="inclui CANCELLED/rascunhos")
     sp = add("custo", v_custo, "custo total por SKU: aquisição + taxas do marketplace")
     sp.add_argument("--sku", action="append", default=None)
+    sp.add_argument("--preparo", type=float, default=None,
+                    help="custo de preparo por unidade (default: cache/custo_config.json)")
+    sp.add_argument("--frete", type=float, default=None,
+                    help="frete por unidade até a Amazon (default: cache/custo_config.json)")
     sp = add("coletar", v_coletar, "baixa o mês da Amazon (rede, leitura) e regenera o dashboard")
     sp.add_argument("--start", default=None)
     sp.add_argument("--end", default=None)
