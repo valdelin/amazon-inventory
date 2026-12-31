@@ -32,10 +32,23 @@ CACHE_DIR = ROOT / "cache"
 IDENTITY_FILE = CACHE_DIR / "spapi_identidade.json"
 
 BASE_URL = "https://sellingpartnerapi-na.amazon.com"
+SANDBOX_URL = "https://sandbox.sellingpartnerapi-na.amazon.com"
 TOKEN_URL = "https://api.amazon.com/auth/o2/token"
 MARKETPLACE_IDS = {"BR": "A2Q3Y263D00KWC", "US": "ATVPDKIKX0DER", "MX": "A1AM78C64UM0Y8"}
 USER_AGENT = "amazon-inventory-agent/1.0"
 FOEP_URI = "/products/pricing/2022-05-01/offer/featuredOfferExpectedPrice"
+
+
+def base_url(env: dict | None = None) -> str:
+    """Host da SP-API: produção (default) ou sandbox (SP_API_ENVIRONMENT=sandbox).
+
+    O sandbox da SP-API (host sandbox.sellingpartnerapi-na) é um mock: a chamada
+    é igual à de produção, mas as respostas são estáticas (do modelo Swagger)
+    ou dinâmicas conforme o suporte da API — nunca dados reais da loja.
+    """
+    e = env if env is not None else _read_env()
+    modo = (e.get("SP_API_ENVIRONMENT") or os.environ.get("SP_API_ENVIRONMENT") or "production").strip().lower()
+    return SANDBOX_URL if modo.startswith("sandbox") else BASE_URL
 
 
 class SpApiError(RuntimeError):
@@ -62,7 +75,8 @@ def _read_env() -> dict:
                 continue
             key, _, value = line.partition("=")
             env[key.strip()] = value.strip().strip('"').strip("'")
-    for key in ("LWA_APP_ID", "LWA_CLIENT_SECRET", "SP_API_REFRESH_TOKEN", "SP_API_DEFAULT_MARKETPLACE"):
+    for key in ("LWA_APP_ID", "LWA_CLIENT_SECRET", "SP_API_REFRESH_TOKEN", "SP_API_DEFAULT_MARKETPLACE",
+                "SP_API_ENVIRONMENT"):
         if not env.get(key) and os.environ.get(key):
             env[key] = os.environ[key]
     return env
@@ -103,7 +117,7 @@ def token(force: bool = False) -> str:
 def request(method: str, path: str, params: dict | None = None, body: dict | None = None,
             *, timeout: int = 90, max_attempts: int = 5) -> dict:
     """Chamada HTTP autenticada (LWA). Retry com backoff em 429/5xx."""
-    url = path if path.startswith("http") else f"{BASE_URL}{path}"
+    url = path if path.startswith("http") else f"{base_url()}{path}"
     headers = {"x-amz-access-token": token(), "Accept": "application/json",
                "User-Agent": USER_AGENT}
     if body is not None:

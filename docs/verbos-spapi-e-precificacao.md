@@ -77,6 +77,16 @@ A Sellers API não devolve `sellerId` no BR. Ele é descoberto pelo
 Pitfall: o PATCH é **PATCH** (o POST devolve 403); e `VALIDATION_PREVIEW` só aceita
 `op: "replace"` (com `merge` a Amazon responde 400).
 
+### Ambiente sandbox (SP_API_ENVIRONMENT=sandbox)
+
+O código fala com produção por padrão; com `SP_API_ENVIRONMENT=sandbox` no `.env`
+o host vira `https://sandbox.sellingpartnerapi-na.amazon.com` (NA cobre o BR).
+O sandbox da SP-API é um **mock**: chamada igual à de produção, resposta
+estática (dos `x-amzn-api-sandbox` do Swagger) ou dinâmica conforme a API —
+**nunca dado real da loja**. Limite do sandbox: 5 req/s, burst 15.
+A lib `python-amazon-sp-api` (usada por `inventario.py`) lê `AWS_ENV=SANDBOX`
+(import time) — para `coletar`/`inventario.py` em sandbox exporte `AWS_ENV=SANDBOX`.
+
 ### Timer de 20 min (sugerido — não instalado)
 
 ```ini

@@ -210,6 +210,17 @@ class TestAggregateFinancialEvents(unittest.TestCase):
         self.assertEqual(agg["liquido"], 0.0)
 
 
+class TestBaseUrl(unittest.TestCase):
+    def test_producao_por_default(self):
+        self.assertEqual(spapi.base_url({}), "https://sellingpartnerapi-na.amazon.com")
+
+    def test_sandbox(self):
+        self.assertEqual(spapi.base_url({"SP_API_ENVIRONMENT": "sandbox"}),
+                         "https://sandbox.sellingpartnerapi-na.amazon.com")
+        self.assertEqual(spapi.base_url({"SP_API_ENVIRONMENT": "SANDBOX"}),
+                         "https://sandbox.sellingpartnerapi-na.amazon.com")
+
+
 class TestScheduleValue(unittest.TestCase):
     def test_atributo_do_listings_item(self):
         attr = [{"schedule": [{"value_with_tax": 63.14}]}]
