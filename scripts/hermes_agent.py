@@ -1,6 +1,6 @@
-#!/home/valdelin/Work/amazon-inventory/.venv/bin/python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""hermes_agent.py — interface ÚNICA do agente Amazon (loja LLOD / Yomi)
+"""hermes_agent.py — interface ÚNICA do agente Amazon (por loja: LLOD / Yomi)
 
 LEITURA por padrão. Não existe comando que escreva na SP-API (preço, listagem,
 remessa, anúncio), com UMA exceção: `precificar --aplicar` envia PATCH de preço
@@ -36,6 +36,7 @@ import contextlib
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -44,6 +45,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Re-exec com o venv DESTE projeto (LLOD → amazon-inventory/.venv; Yomi →
+# amazon-inventory-yomi/.venv): o shebang env python3 sozinho pegaria o python do
+# sistema, que não tem openpyxl/cryptography.
+_VENV_PY = ROOT / ".venv" / "bin" / "python"
+if _VENV_PY.is_file() and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+    os.execv(str(_VENV_PY), [str(_VENV_PY), __file__, *sys.argv[1:]])
+
 sys.path.insert(0, str(ROOT))
 
 import inventario as inv  # noqa: E402
@@ -52,7 +61,22 @@ import spapi  # noqa: E402
 import preco  # noqa: E402
 
 logging.getLogger().setLevel(logging.WARNING)
-LOG_DIR = Path.home() / ".local/state/amazon-inventory"
+LOG_DIR = Path.home() / ".local/state" / ROOT.name
+
+
+def _env_val(chave: str) -> str | None:
+    """Valor de uma chave NÃO-secreta do .env do projeto (nome da loja)."""
+    try:
+        for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith(chave + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return None
+
+
+LOJA_NOME = _env_val("AMAZON_LOJA_NOME") or "LLOD"
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
          "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 FILE_RE = re.compile(r"cache_(mensal|historico)_(\d{4})-?(\d{2})\.json$")
@@ -217,7 +241,7 @@ def v_status(a):
     last_log = logf.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] \
         if logf.is_file() else []
     try:
-        en = subprocess.run(["systemctl", "--user", "is-enabled", "amazon-inventory-diario.timer"],
+        en = subprocess.run(["systemctl", "--user", "is-enabled", f"{ROOT.name}-diario.timer"],
                             capture_output=True, text=True).stdout.strip()
     except Exception:
         en = ""
@@ -236,7 +260,8 @@ def v_status(a):
         "ultimo_mes": {"pedidos": s["pedidos"], "unidades": s["unidades"], "total": s["total"],
                        "fechado": month_closed(latest, m["end"])},
     }
-    print(f"Loja Amazon (LLOD) — estado dos dados em {today.isoformat()}")
+    print(f"Loja Amazon ({LOJA_NOME}) — estado dos dados em {today.isoformat()}")
+    print(f"  ambiente  : {'sandbox (mock)' if spapi.base_url() != spapi.BASE_URL else 'produção'}")
     print(f"  cobertura : {keys[0]} → {keys[-1]}  ({len(keys)} meses; "
           f"{len(out['cobertura']['com_mensal'])} com cache mensal)")
     print(f"  último    : {label(latest)} ({m['start']} a {m['end']}) — cache {m['kind']}"
@@ -246,7 +271,7 @@ def v_status(a):
         print(f"  mês atual : {label(cur)} coletado")
     else:
         print(f"  mês atual : SEM COLETA de {label(cur)} — rode `coletar`")
-    print(f"  timer     : amazon-inventory-diario {en or '?'} | log: {last_log[0] if last_log else '(vazio)'}")
+    print(f"  timer     : {ROOT.name}-diario {en or '?'} | log: {last_log[0] if last_log else '(vazio)'}")
     return out
 
 
@@ -988,7 +1013,8 @@ def v_precificar(a):
 # ---------------------------------------------------------------- CLI
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="hermes_agent.py", description="Agente Amazon — interface única (somente leitura)")
+    p = argparse.ArgumentParser(prog="hermes_agent.py",
+                                description="Agente Amazon — interface única (leitura; escrita só em precificar --aplicar)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_txt):

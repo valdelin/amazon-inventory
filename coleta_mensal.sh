@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 PY=".venv/bin/python"
 OUT_DIR="."
-LOG_DIR="$HOME/.local/state/amazon-inventory"
+LOG_DIR="$HOME/.local/state/$(basename "$PWD")"
 mkdir -p "$LOG_DIR"
 
 # Mês passado por padrão (fechado, exige --start/--end na API Orders).

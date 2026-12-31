@@ -8,7 +8,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 PY=".venv/bin/python"
-LOG_DIR="$HOME/.local/state/amazon-inventory"
+LOG_DIR="$HOME/.local/state/$(basename "$PWD")"
 OUT_DIR="."
 mkdir -p "$LOG_DIR"
 
