@@ -36,11 +36,12 @@ CORES = ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#f472b6"]
 
 
 def lojas_padrao():
-    out = [("LLOD", ROOT)]
-    yomi = ROOT.parent / "amazon-inventory-yomi"
-    if (yomi / "cache").is_dir():
-        out.append(("YOMI", yomi))
-    return out
+    """As duas lojas são pastas irmãs: amazon-inventory (LLOD) e amazon-inventory-yomi (YOMI).
+    Independe de qual cópia do repo roda o script."""
+    base = ROOT.parent
+    padr = [("LLOD", base / "amazon-inventory"), ("YOMI", base / "amazon-inventory-yomi")]
+    out = [(n, d) for n, d in padr if (d / "cache").is_dir()]
+    return out or [(ROOT.name.replace("amazon-inventory", "").strip("-").upper() or "LOJA", ROOT)]
 
 
 def _load_cadastro(pasta: Path) -> dict:
