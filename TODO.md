@@ -35,10 +35,13 @@ Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_ca
   (`analytics_lojas.html`): consolidado + por loja, evolução mensal, tabela
   mês a mês, top SKUs, taxas e estoque. Também corrigido o sinal do `lucro`
   (settlement negativo somava em vez de descontar).
-- [x] Custos Yomi das NFs de compra (`CONTADOR`): mousepad 24,99; protetor
-  58,95; lixeira 51,14 (c/ IPI); cesto 35,00 (custo real informado pelo dono;
-  NF 221 ELEFANT diz 3,50 e boleto 18.900,00). `lucro` dez/2026: R$ 3.413,38
-  com cobertura 100%; `custo` inclui armazenagem mensal por volume.
+- [x] Custos Yomi completos — aquisição das NFs de compra (mousepad 24,99;
+  protetor 58,95; lixeira 51,14 c/ IPI; cesto 35,00 informado pelo dono) +
+  preparo 1,50/un (prep center SP) + frete por envio (Seller Central: lixeira
+  96,33/100; cesto 217,08/600; protetor e mousepad 0,00) + comissão/FBA
+  (Product Fees) + armazenagem mensal por volume (dimensões do catálogo ×
+  R$ 75 ou 37,50/m³). Custo fixo mensal 150,00 (endereço fiscal SP) no lucro.
+  `lucro` dez/2026: bruto R$ 3.200,13 → após fixos R$ 3.050,13 (cobertura 100%).
 
 ## Pendências operacionais (dependem do dono)
 

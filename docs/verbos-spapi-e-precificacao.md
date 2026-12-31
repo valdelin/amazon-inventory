@@ -66,12 +66,11 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   unidade: entra no `lucro` como "custos fixos mensais" → **lucro após custos
   fixos**. Yomi dez/2026: lucro bruto 3.200,13 − 150,00 = **3.050,13**.
 - **Preparo e frete (config por loja)**: `cache/custo_config.json`
-  (`preparo_un`, `frete_un`; default 0; `--preparo`/`--frete` sobrescrevem na
-  hora) entram no `custo` e no `lucro`. Yomi: **preparo R$ 1,50/un** (prep
-  center SP, informado pelo dono 31/12/2026); **frete ainda 0,00** — NFs de
-  remessa têm frete R$ 0,00 (TEX COURIER, por conta de terceiro) e nos extratos
-  só há Link Logística e Distribuição (R$ 111,93 em 24/09 e R$ 100,00 em
-  01/10/2026) — falta confirmar o valor por envio/unidade.
+  (`preparo_un`, `frete_un` = fallback por unidade, `custo_fixo_mensal`; default
+  0; `--preparo`/`--frete` sobrescrevem na hora) entram no `custo` e no `lucro`.
+  Yomi: **preparo R$ 1,50/un** (prep center SP, informado pelo dono 31/12/2026);
+  o frete real vem por envio (`fretes_envio.json`, bullet abaixo) e `frete_un`
+  fica 0,00 como fallback.
 - **Frete por envio (transportadora parceira da Amazon)**: o Seller Central
   mostra "Tarifas (estimadas) → Custo da transportadora parceira" por envio, mas
   a SP-API não entrega: Inbound v0 não tem o campo (`getTransportContent` foi
@@ -93,7 +92,8 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   settlement (`taxas` / `lucro`), não na Product Fees.
 - **`lucro` corrigido**: settlement é negativo = custo; o cálculo agora **soma**
   a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026 (4 custos
-  cadastrados, cobertura 100%): R$ 3.413,38.
+  cadastrados, cobertura 100%, com preparo 1,50/un e frete): lucro bruto
+  R$ 3.200,13 → **após custos fixos (R$ 150) R$ 3.050,13**.
 
 ## Dashboard das duas lojas (`dashboard_lojas.py`)
 
