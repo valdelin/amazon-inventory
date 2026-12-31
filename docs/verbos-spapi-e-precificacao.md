@@ -43,9 +43,9 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
 - **Custo de aquisição**: `cache/cadastro_custo.csv` (`SKU;custo`), extraído das
   **NFs de compra** em `~/Documents/ECOM/YOMI LOJA AMAZON BR/CONTADOR`:
   ELG 55.055 (mousepad 122×24,99), Camesa 319.304 (protetor 48×58,95),
-  Camesa 325.619 (lixeira 100×48,02 + IPI → 51,14/un). Cesto (`V6-HHG6-18ZS`)
-  fica **pendente**: NF 221 ELEFANT diz 3,50/un (total 2.100,00) mas o boleto do
-  mesmo fornecedor é R$ 18.900,00 = 31,50/un — divergência 10× a confirmar.
+  Camesa 325.619 (lixeira 100×48,02 + IPI → 51,14/un). Cesto (`V6-HHG6-18ZS`):
+  **custo real R$ 35,00/un informado pelo dono** (31/12/2026) — a NF 221 ELEFANT
+  dizia 3,50 e o boleto R$ 18.900,00 (31,50); nenhum dos dois é o custo real.
 - **NF de remessa para a Amazon** = "Outras Saídas — Remessa para Depósito
   Temporário" (CFOP 5949): valor declarado é preço de venda, **frete e ICMS
   R$ 0,00** → **não entra no custo**; serve para conferir o que foi enviado.
@@ -71,8 +71,8 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   `Flexible Customer Financing fee` (parcelamento) −R$ 14,85 — só aparece no
   settlement (`taxas` / `lucro`), não na Product Fees.
 - **`lucro` corrigido**: settlement é negativo = custo; o cálculo agora **soma**
-  a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026: R$ 5.863,38
-  (cobertura de custo 42,1% — falta o cesto).
+  a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026 (4 custos
+  cadastrados, cobertura 100%): R$ 3.413,38.
 
 ## Dashboard das duas lojas (`dashboard_lojas.py`)
 

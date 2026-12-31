@@ -36,9 +36,9 @@ Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_ca
   mês a mês, top SKUs, taxas e estoque. Também corrigido o sinal do `lucro`
   (settlement negativo somava em vez de descontar).
 - [x] Custos Yomi das NFs de compra (`CONTADOR`): mousepad 24,99; protetor
-  58,95; lixeira 51,14 (c/ IPI). **Pendente cesto V6-HHG6-18ZS**: NF 221
-  ELEFANT diz 3,50/un (total 2.100,00) x boleto 18.900,00 = 31,50/un — 10× de
-  divergência, confirmar com o dono/fornecedor.
+  58,95; lixeira 51,14 (c/ IPI); cesto 35,00 (custo real informado pelo dono;
+  NF 221 ELEFANT diz 3,50 e boleto 18.900,00). `lucro` dez/2026: R$ 3.413,38
+  com cobertura 100%; `custo` inclui armazenagem mensal por volume.
 
 ## Pendências operacionais (dependem do dono)
 
