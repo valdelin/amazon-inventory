@@ -441,6 +441,39 @@ def v_taxas(a):
     return {"mes": key, "taxas": fe, "total": round(tot, 2)}
 
 
+def fretes_por_sku():
+    """Frete por unidade por SKU, a partir de cache/envios_fba.json + cache/fretes_envio.json
+    (valor por envio; rateado por unidade entre os itens do envio). Envios CANCELLED ficam fora."""
+    ev = ROOT / "cache" / "envios_fba.json"
+    fr = ROOT / "cache" / "fretes_envio.json"
+    if not (ev.is_file() and fr.is_file()):
+        return {}
+    try:
+        envios = json.loads(ev.read_text(encoding="utf-8")).get("envios") or []
+        fretes = json.loads(fr.read_text(encoding="utf-8")).get("fretes") or {}
+    except ValueError:
+        return {}
+    tot_un: dict = {}
+    tot_fr: dict = {}
+    for e in envios:
+        if e.get("status") != "CLOSED":
+            continue
+        f = fretes.get(e.get("shipmentId"))
+        if not f:
+            continue
+        valor = float(f.get("valor") if isinstance(f, dict) else f)
+        itens = e.get("itens") or []
+        unidades = sum(int(i.get("enviado") or 0) for i in itens)
+        if unidades <= 0:
+            continue
+        for i in itens:
+            u = int(i.get("enviado") or 0)
+            sku = i.get("sku")
+            tot_un[sku] = tot_un.get(sku, 0) + u
+            tot_fr[sku] = tot_fr.get(sku, 0.0) + valor * u / unidades
+    return {s: round(tot_fr[s] / tot_un[s], 4) for s in tot_un if tot_un[s]}
+
+
 def _custos_extras():
     """Custos por unidade além do cadastro: preparo e frete (cache/custo_config.json
     {"preparo_un": 1.5, "frete_un": 0.0}; opcional, default 0)."""
@@ -464,7 +497,9 @@ def v_lucro(a):
     prods = products_of(m)
     cad = inv.load_cadastro()
     extras = _custos_extras()
-    extra_un = extras["preparo_un"] + extras["frete_un"]
+    prep_un = extras["preparo_un"]
+    frete_cfg = extras["frete_un"]
+    frete_map = fretes_por_sku()
     fe = fees_of(m["payload"])
     costo_total = 0.0
     cobertos = 0.0
@@ -474,7 +509,7 @@ def v_lucro(a):
         if c is None:
             sem_custo.append(p["sku"])
             continue
-        costo_total += (c + extra_un) * p["unidades"]
+        costo_total += (c + prep_un + frete_map.get(p["sku"], frete_cfg)) * p["unidades"]
         cobertos += p["total"]
     taxas = sum(fe.values()) if fe else None
     out = {
@@ -894,11 +929,9 @@ def v_custo(a):
         except ValueError:
             dims = {}
     extras = _custos_extras()
-    if getattr(a, "preparo", None) is not None:
-        extras["preparo_un"] = float(a.preparo)
-    if getattr(a, "frete", None) is not None:
-        extras["frete_un"] = float(a.frete)
-    prep_un, frete_un = extras["preparo_un"], extras["frete_un"]
+    prep_un = extras["preparo_un"] if getattr(a, "preparo", None) is None else float(a.preparo)
+    frete_cfg = extras["frete_un"] if getattr(a, "frete", None) is None else float(a.frete)
+    frete_map = fretes_por_sku()
     linhas = []
     for l in listings:
         sku = l["sku"]
@@ -908,17 +941,18 @@ def v_custo(a):
             continue
         preco = float(l.get("preco") or 0.0)
         custo = cad.get(sku)
+        fr_u = frete_map.get(sku, frete_cfg)
         linha = {"sku": sku, "asin": l.get("asin"), "nome": (l.get("nome") or "")[:60],
                  "preco": preco, "custo_aquisicao": custo,
-                 "preparo": prep_un, "frete": frete_un}
+                 "preparo": prep_un, "frete": fr_u}
         if custo is not None and l.get("asin"):
             try:
                 f = spapi.fees_estimate(l["asin"], preco, is_fba=True)
                 linha.update({"comissao": f["comissao"], "fba": f["outras"],
                               "taxas_marketplace": f["total"],
-                              "custo_total": round(custo + prep_un + frete_un + f["total"], 2),
-                              "sobra": round(preco - custo - prep_un - frete_un - f["total"], 2),
-                              "margem_pct": round(100 * (preco - custo - prep_un - frete_un
+                              "custo_total": round(custo + prep_un + fr_u + f["total"], 2),
+                              "sobra": round(preco - custo - prep_un - fr_u - f["total"], 2),
+                              "margem_pct": round(100 * (preco - custo - prep_un - fr_u
                                                          - f["total"]) / preco, 1)
                               if preco else None})
             except spapi.SpApiError as exc:
