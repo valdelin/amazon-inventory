@@ -475,15 +475,16 @@ def fretes_por_sku():
 
 
 def _custos_extras():
-    """Custos por unidade além do cadastro: preparo e frete (cache/custo_config.json
-    {"preparo_un": 1.5, "frete_un": 0.0}; opcional, default 0)."""
+    """Custos por unidade além do cadastro + custo fixo mensal (cache/custo_config.json
+    {"preparo_un": 1.5, "frete_un": 0.0, "custo_fixo_mensal": 0.0}; opcional, default 0)."""
     p = ROOT / "cache" / "custo_config.json"
-    out = {"preparo_un": 0.0, "frete_un": 0.0}
+    out = {"preparo_un": 0.0, "frete_un": 0.0, "custo_fixo_mensal": 0.0}
     if p.is_file():
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             out["preparo_un"] = float(d.get("preparo_un") or 0.0)
             out["frete_un"] = float(d.get("frete_un") or 0.0)
+            out["custo_fixo_mensal"] = float(d.get("custo_fixo_mensal") or 0.0)
         except (ValueError, TypeError, OSError):
             pass
     return out
@@ -512,13 +513,17 @@ def v_lucro(a):
         costo_total += (c + prep_un + frete_map.get(p["sku"], frete_cfg)) * p["unidades"]
         cobertos += p["total"]
     taxas = sum(fe.values()) if fe else None
+    fixo = extras.get("custo_fixo_mensal", 0.0)
+    lucro_bruto = round(s["total"] + (taxas or 0.0) - costo_total, 2)
     out = {
         "mes": key, "faturamento": s["total"], "taxas": round(taxas, 2) if taxas is not None else None,
         "custo_produtos_cadastrados": round(costo_total, 2),
         "cobertura_custo": {"percentual_faturamento": round(100 * cobertos / s["total"], 1) if s["total"] else 0,
                             "skus_com_custo": len(cad), "skus_vendidos": len(prods),
                             "sem_custo": sem_custo[:20]},
-        "lucro_bruto_estimado": round(s["total"] + (taxas or 0.0) - costo_total, 2),
+        "lucro_bruto_estimado": lucro_bruto,
+        "custos_fixos_mensais": fixo,
+        "lucro_apos_custos_fixos": round(lucro_bruto - fixo, 2) if fixo else lucro_bruto,
         "avisos": [],
     }
     if taxas is None:
@@ -530,7 +535,10 @@ def v_lucro(a):
     print(f"  taxas Amazon: {'sem dados' if taxas is None else brl(taxas)}")
     print(f"  custo (SKUs cadastrados): {brl(costo_total)}  "
           f"(cobre {out['cobertura_custo']['percentual_faturamento']}% do faturamento)")
-    print(f"  → lucro bruto estimado: {brl(out['lucro_bruto_estimado'])}")
+    print(f"  → lucro bruto estimado: {brl(lucro_bruto)}")
+    if fixo:
+        print(f"  custos fixos mensais: {brl(fixo)}  (endereço fiscal SP — custo_config.json)")
+        print(f"  → lucro após custos fixos: {brl(out['lucro_apos_custos_fixos'])}")
     for w in out["avisos"]:
         print(f"  AVISO: {w}")
     if sem_custo:

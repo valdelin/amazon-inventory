@@ -232,6 +232,7 @@ Além dos relatórios, o projeto expõe uma **facade única** para o agente Amaz
 - `precificar [--aplicar]` — **rotina de preço**: em destaque sobe R$ 1,00; fora do
   destaque, alvo é o FOEP; respeita mínimo/máximo da Amazon; ignora SKU sem mínimo
   e sem BUYABLE. **Dry-run por padrão**; só `--aplicar` envia PATCH de preço.
+- `lucro [--mes YYYY-MM]` — faturamento + taxas − custo (aquisição + preparo + frete) − custos fixos mensais (`custo_config.json`)
 - `envios [--atualizar]` — envios FBA (Fulfillment Inbound v0): shipment, SKU, enviado/recebido;
 - `custo [--sku SKU]` — custo total por SKU: aquisição (cadastro) + preparo/frete (custo_config) + taxas do marketplace (Product Fees).
 

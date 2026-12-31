@@ -61,6 +61,10 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   6,90 + 5,85 = 12,75; protetor 15% 14,10 + 13,86 = 27,96; lixeira 12% 13,20 +
   17,86 = 31,06). No `lucro` e no dashboard as taxas vêm do **settlement real**
   do cache (quando existir).
+- **Custo fixo mensal**: `custo_config.json` → `custo_fixo_mensal` (R$ 150,00
+  na Yomi = endereço fiscal em SP, informado pelo dono 31/12/2026). Não é por
+  unidade: entra no `lucro` como "custos fixos mensais" → **lucro após custos
+  fixos**. Yomi dez/2026: lucro bruto 3.200,13 − 150,00 = **3.050,13**.
 - **Preparo e frete (config por loja)**: `cache/custo_config.json`
   (`preparo_un`, `frete_un`; default 0; `--preparo`/`--frete` sobrescrevem na
   hora) entram no `custo` e no `lucro`. Yomi: **preparo R$ 1,50/un** (prep
