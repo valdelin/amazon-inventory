@@ -10,6 +10,9 @@ acesso em leitura com as credenciais da loja). Legenda:
 Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_capacidades*.py`
 (não versionados — rodam somente leitura com o `.env` local).
 
+> Próximas funcionalidades a importar do SSK estão em
+> [docs/ROADMAP-importacao-ssk.md](docs/ROADMAP-importacao-ssk.md) (ondas W1–W5).
+
 ## Feito
 
 - [x] Verbos novos da facade (29/12): `repasses`, `simular`, `preco-minimo`,
