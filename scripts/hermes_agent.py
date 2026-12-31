@@ -876,15 +876,27 @@ def v_precificar(a):
     estado = _load_estado_preco()
     agora = datetime.now().astimezone()
     plano: list[dict] = []
+    observado = False
 
     for c in avaliados:
         sku = c["sku"]
         fr = foep_res.get(sku) or {}
         em_destaque = bool(fr.get("destaque_seller")) and fr.get("destaque_seller") == sid
+        est_sku = dict(estado.get(sku) or {})
+        ultimo_destaque = est_sku.get("ultimo_preco_destaque")
+        if em_destaque and c.get("our_price") is not None:
+            # Memória: é neste preço que a oferta estava em destaque. Se o destaque
+            # sumir sem FOEP-alvo (suprimido por preço alto), a decisão volta para cá.
+            est_sku["ultimo_preco_destaque"] = c["our_price"]
+            est_sku["ultimo_destaque_em"] = agora.isoformat()
+            estado[sku] = est_sku
+            observado = True
+            ultimo_destaque = c["our_price"]
         d = preco.decidir(nosso_preco=c.get("our_price"), minimo=c.get("min_allowed"),
                           maximo=c.get("max_allowed"), em_destaque=em_destaque,
                           result_status=fr.get("result_status"), foep=fr.get("foep"),
-                          buyable=c.get("buyable"), passo=a.passo)
+                          buyable=c.get("buyable"), passo=a.passo,
+                          ultimo_destaque=ultimo_destaque)
         acao, alvo, motivo = d["acao"], d["preco_alvo"], d["motivo"]
 
         if a.janela_min and acao in ("aumentar", "baixar") and not a.forcar:
@@ -905,7 +917,8 @@ def v_precificar(a):
                 "motivo": motivo, "em_destaque": em_destaque,
                 "result_status": fr.get("result_status"), "foep": fr.get("foep"),
                 "minimo": c.get("min_allowed"), "maximo": c.get("max_allowed"),
-                "destaque_preco": fr.get("destaque_preco")}
+                "destaque_preco": fr.get("destaque_preco"),
+                "ultimo_preco_destaque": ultimo_destaque}
 
         if a.aplicar and acao in ("aumentar", "baixar") and alvo is not None:
             try:
@@ -932,7 +945,7 @@ def v_precificar(a):
                                 "preco_alvo": alvo, "erro": str(exc)})
         plano.append(item)
 
-    if a.aplicar:
+    if a.aplicar or observado:
         _save_estado_preco(estado)
 
     acoes = [p for p in plano if p["acao"] in ("aumentar", "baixar")]

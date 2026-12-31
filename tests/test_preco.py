@@ -124,6 +124,54 @@ class TestDecidir(unittest.TestCase):
         self.assertEqual(d["preco_alvo"], 76.0)
 
 
+class TestFallbackUltimoDestaque(unittest.TestCase):
+    """Destaque perdido sem FOEP-alvo (suprimido por preço alto / sem concorrente):
+    volta ao último preço em que a oferta foi vista em destaque."""
+
+    base = dict(nosso_preco=90.0, minimo=62.0, maximo=None, em_destaque=False,
+                result_status="OFFER_NOT_ELIGIBLE", foep=None, buyable=True,
+                ultimo_destaque=84.0)
+
+    def test_volta_ao_ultimo_preco_em_destaque(self):
+        d = preco.decidir(**self.base)
+        self.assertEqual(d["acao"], "baixar")
+        self.assertEqual(d["preco_alvo"], 84.0)
+        self.assertIn("último preço", d["motivo"])
+
+    def test_sem_memoria_ignora(self):
+        d = preco.decidir(**{**self.base, "ultimo_destaque": None})
+        self.assertEqual(d["acao"], "ignorar")
+
+    def test_memoria_igual_ao_preco_atual_ignora(self):
+        d = preco.decidir(**{**self.base, "ultimo_destaque": 90.0})
+        self.assertEqual(d["acao"], "ignorar")
+
+    def test_nao_baixa_abaixo_do_minimo(self):
+        d = preco.decidir(**{**self.base, "minimo": 85.0, "ultimo_destaque": 80.0})
+        self.assertEqual(d["acao"], "baixar")
+        self.assertEqual(d["preco_alvo"], 85.0)
+
+    def test_respeita_maximo(self):
+        d = preco.decidir(**{**self.base, "maximo": 80.0, "ultimo_destaque": 84.0})
+        self.assertEqual(d["acao"], "baixar")
+        self.assertEqual(d["preco_alvo"], 80.0)
+
+    def test_offer_not_found_nao_usa_fallback(self):
+        # sem estoque (OFFER_NOT_FOUND) preço não resolve — não mexe
+        d = preco.decidir(**{**self.base, "result_status": "OFFER_NOT_FOUND"})
+        self.assertEqual(d["acao"], "ignorar")
+
+    def test_no_competing_offers_sem_destaque_usa_fallback(self):
+        d = preco.decidir(**{**self.base, "result_status": "NO_COMPETING_OFFERS"})
+        self.assertEqual(d["acao"], "baixar")
+        self.assertEqual(d["preco_alvo"], 84.0)
+
+    def test_valid_foep_tem_prioridade_sobre_fallback(self):
+        d = preco.decidir(**{**self.base, "result_status": "VALID_FOEP", "foep": 70.0})
+        self.assertEqual(d["acao"], "baixar")
+        self.assertEqual(d["preco_alvo"], 70.0)
+
+
 class TestAggregateFinancialEvents(unittest.TestCase):
     def test_soma_receitas_taxas_e_reembolsos(self):
         events = {

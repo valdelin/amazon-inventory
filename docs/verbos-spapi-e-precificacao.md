@@ -44,12 +44,22 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
 - **SKU sem oferta comprável (BUYABLE ausente — sem estoque)** → ignorado;
 - **FOEP abaixo do mínimo** → não mexe e avisa (impossível ficar em destaque
   respeitando o mínimo);
+- **destaque perdido sem FOEP-alvo** (ex.: suprimido por preço alto, ou
+  `NO_COMPETING_OFFER` / `OFFER_NOT_ELIGIBLE` com a oferta fora do destaque) →
+  **volta ao último preço em que a oferta foi vista em destaque**
+  (`ultimo_preco_destaque`, guardado em `cache/preco_estado.json` a cada ciclo em
+  que o destaque é nosso), respeitando mínimo e máximo. É a referência para o
+  caso sem teto máximo configurado: subir sem teto e ser suprimido → o próprio
+  ciclo seguinte devolve o preço ao último ponto em destaque. Se nunca houve
+  destaque observado, não mexe (`ignorar`). `OFFER_NOT_FOUND` (sem estoque) não
+  usa o fallback — preço não resolve;
 - janela de 20 min por SKU (estado em `cache/preco_estado.json`); `--forcar` ignora;
 - `--aplicar` envia `PATCH /listings/2021-08-01/items/{sellerId}/{sku}` com
   `op: merge` em `/attributes/purchasable_offer` (manda our_price + mínimo + máximo),
   depois **relê a listagem** para conferir e grava a linha em
   `~/.local/state/amazon-inventory/preco_auditoria.jsonl`.
-- dry-run não escreve nada (nem estado, nem auditoria).
+- dry-run não envia nada à Amazon nem grava ação/auditoria; o único efeito local
+  é a memória de observação `ultimo_preco_destaque` quando o destaque é nosso.
 
 ### Identidade do vendedor
 

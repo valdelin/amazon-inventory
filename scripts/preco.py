@@ -28,6 +28,11 @@ from __future__ import annotations
 EPS = 0.005
 PASSO_DEFAULT = 1.0
 
+# Status de FOEP sem preço-alvo em que baixar o preço pode recuperar o destaque
+# (oferta inelegível naquele preço / destaque suprimido / sem concorrente elegível).
+# OFFER_NOT_FOUND (sem estoque) e ASIN_NOT_ELIGIBLE ficam de fora: preço não resolve.
+_STATUS_COM_FALLBACK = {"OFFER_NOT_ELIGIBLE", "NO_COMPETING_OFFER", "NO_COMPETING_OFFERS"}
+
 
 def round2(v: float) -> float:
     """Arredonda para centavos (half-up, como dinheiro)."""
@@ -97,13 +102,15 @@ def calculate_map(product_cost: float, *, shipping_cost: float = 0.0, fba_fee: f
 def decidir(*, nosso_preco: float | None, minimo: float | None, maximo: float | None,
             em_destaque: bool, result_status: str | None, foep: float | None,
             buyable: bool = True, passo: float = PASSO_DEFAULT,
-            eps: float = EPS) -> dict:
+            eps: float = EPS, ultimo_destaque: float | None = None) -> dict:
     """Decide a ação para UM SKU.
 
     Devolve {"acao": "aumentar"|"baixar"|"manter"|"ignorar",
              "preco_alvo": float|None, "motivo": str}.
     Ordem das regras: buyable → mínimo configurado → preço atual → destaque
-    (sobe R$ 1) → FOEP (alvo) → respeita mínimo/máximo.
+    (sobe R$ 1) → FOEP (alvo) → recuperação sem FOEP: volta ao último preço em
+    que a oferta foi vista em destaque (`ultimo_destaque`, quando o destaque foi
+    suprimido por preço alto / sem concorrente) → respeita mínimo/máximo.
     """
     if not buyable:
         return {"acao": "ignorar", "preco_alvo": None,
@@ -125,22 +132,39 @@ def decidir(*, nosso_preco: float | None, minimo: float | None, maximo: float | 
                 "motivo": f"em destaque: sobe R$ {passo:.2f}; se continuar em destaque após "
                           f"o próximo ciclo, sobe de novo"}
 
-    if result_status != "VALID_FOEP":
-        return {"acao": "ignorar", "preco_alvo": None,
-                "motivo": f"sem elegibilidade a destaque ({result_status or 'sem resposta da FOEP'})"}
-    if foep is None:
-        return {"acao": "ignorar", "preco_alvo": None, "motivo": "FOEP ausente para o SKU"}
+    if result_status == "VALID_FOEP" and foep is not None:
+        if foep < minimo - eps:
+            return {"acao": "manter", "preco_alvo": round2(nosso_preco),
+                    "motivo": f"FOEP R$ {foep:.2f} abaixo do mínimo R$ {minimo:.2f} — "
+                              f"impossível ficar em destaque respeitando o mínimo"}
+        alvo = round2(foep)
+        if maximo is not None and alvo > maximo:
+            alvo = round2(maximo)
+        if abs(alvo - nosso_preco) <= eps:
+            return {"acao": "manter", "preco_alvo": round2(nosso_preco),
+                    "motivo": f"já no preço-alvo FOEP (R$ {foep:.2f})"}
+        acao = "baixar" if alvo < nosso_preco else "aumentar"
+        return {"acao": acao, "preco_alvo": alvo,
+                "motivo": f"fora do destaque: alvo FOEP R$ {alvo:.2f}"}
 
-    if foep < minimo - eps:
-        return {"acao": "manter", "preco_alvo": round2(nosso_preco),
-                "motivo": f"FOEP R$ {foep:.2f} abaixo do mínimo R$ {minimo:.2f} — "
-                          f"impossível ficar em destaque respeitando o mínimo"}
-    alvo = round2(foep)
-    if maximo is not None and alvo > maximo:
-        alvo = round2(maximo)
-    if abs(alvo - nosso_preco) <= eps:
-        return {"acao": "manter", "preco_alvo": round2(nosso_preco),
-                "motivo": f"já no preço-alvo FOEP (R$ {foep:.2f})"}
-    acao = "baixar" if alvo < nosso_preco else "aumentar"
-    return {"acao": acao, "preco_alvo": alvo,
-            "motivo": f"fora do destaque: alvo FOEP R$ {alvo:.2f}"}
+    # Sem alvo de FOEP: ou o destaque foi suprimido (preço alto / sem concorrente
+    # elegível), ou a oferta nem é elegível. Se já vimos a oferta em destaque a um
+    # preço menor, volta para lá — é o único ponto de referência que temos.
+    if result_status in _STATUS_COM_FALLBACK:
+        if ultimo_destaque is not None and ultimo_destaque < nosso_preco - eps:
+            alvo = round2(ultimo_destaque)
+            if alvo < minimo - eps:
+                alvo = round2(minimo)
+            if maximo is not None and alvo > maximo:
+                alvo = round2(maximo)
+            if abs(alvo - nosso_preco) > eps:
+                return {"acao": "baixar", "preco_alvo": alvo,
+                        "motivo": f"destaque perdido sem FOEP ({result_status}) — volta ao último "
+                                  f"preço em que a oferta estava em destaque (R$ {alvo:.2f})"}
+        return {"acao": "ignorar", "preco_alvo": None,
+                "motivo": f"sem elegibilidade a destaque ({result_status})"}
+    if result_status == "VALID_FOEP" and foep is None:
+        return {"acao": "ignorar", "preco_alvo": None,
+                "motivo": "FOEP ausente para o SKU (VALID_FOEP sem preço)"}
+    return {"acao": "ignorar", "preco_alvo": None,
+            "motivo": f"sem elegibilidade a destaque ({result_status or 'sem resposta da FOEP'})"}

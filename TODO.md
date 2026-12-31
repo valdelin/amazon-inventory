@@ -17,8 +17,11 @@ Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_ca
   26 testes (`tests/test_preco.py`) — ver `docs/verbos-spapi-e-precificacao.md`
 - [x] Rotina `precificar` (regra do dono): em destaque sobe R$ 1,00 por ciclo;
   fora do destaque alvo é o FOEP; respeita mínimo e máximo da Amazon; ignora SKU
-  sem mínimo e sem BUYABLE; FOEP abaixo do mínimo não mexe; janela de 20 min;
-  `--aplicar` envia PATCH e relê para conferir; auditoria em
+  sem mínimo e sem BUYABLE; FOEP abaixo do mínimo não mexe; destaque perdido sem
+  FOEP-alvo (ex.: suprimido por preço alto / `NO_COMPETING_OFFER` /
+  `OFFER_NOT_ELIGIBLE`) **volta ao último preço em que a oferta foi vista em
+  destaque** (`ultimo_preco_destaque` em `cache/preco_estado.json`); janela de
+  20 min; `--aplicar` envia PATCH e relê para conferir; auditoria em
   `~/.local/state/amazon-inventory/preco_auditoria.jsonl`
 - [x] Correções de coleta/settlements de dez/2026 (janela, 403, diagnóstico,
   retry/DNS) — `634a874`
