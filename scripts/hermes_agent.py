@@ -907,9 +907,13 @@ def v_custo(a):
                 except spapi.SpApiError as exc:
                     linha["erro_dims"] = str(exc)
                     d = None
-            if d and d.get("armazenagem_mes") is not None:
-                linha["volume_m3"] = d.get("volume_m3")
-                linha["armazenagem_mes"] = d.get("armazenagem_mes")
+            if d:
+                p = d.get("package") or d.get("item") or {}
+                vol = d.get("volume_m3", p.get("volume_m3"))
+                armz_mes = d.get("armazenagem_mes", p.get("armazenagem_mes"))
+                if armz_mes is not None:
+                    linha["volume_m3"] = vol
+                    linha["armazenagem_mes"] = armz_mes
         linhas.append(linha)
     if dims:
         try:
