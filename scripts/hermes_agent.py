@@ -869,6 +869,13 @@ def v_custo(a):
     listings = listings_of(last["payload"])
     cad = inv.load_cadastro()
     alvo = {s.upper() for s in a.sku} if a.sku else None
+    dim_path = ROOT / "cache" / "dimensoes_sku.json"
+    dims: dict = {}
+    if dim_path.is_file():
+        try:
+            dims = json.loads(dim_path.read_text(encoding="utf-8")).get("dims") or {}
+        except ValueError:
+            dims = {}
     linhas = []
     for l in listings:
         sku = l["sku"]
@@ -891,11 +898,30 @@ def v_custo(a):
                               if preco else None})
             except spapi.SpApiError as exc:
                 linha["erro_taxas"] = str(exc)
+        if l.get("asin"):
+            d = dims.get(sku) or dims.get(l["asin"])
+            if not d:
+                try:
+                    d = spapi.catalog_dimensions(l["asin"])
+                    dims[l["asin"]] = d
+                except spapi.SpApiError as exc:
+                    linha["erro_dims"] = str(exc)
+                    d = None
+            if d and d.get("armazenagem_mes") is not None:
+                linha["volume_m3"] = d.get("volume_m3")
+                linha["armazenagem_mes"] = d.get("armazenagem_mes")
         linhas.append(linha)
+    if dims:
+        try:
+            dim_path.write_text(json.dumps(
+                {"fonte": "catalog/2022-04-01 dimensions + tabela BR 200612770", "dims": dims},
+                ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
     out = {"mes_referencia_preco": key, "linhas": linhas}
     print(f"Custo total por SKU — aquisição + taxas do marketplace (preço da listagem de {key})")
     print(f"  {'SKU':<16} {'preço':>9} {'aquisição':>10} {'comissão':>9} {'FBA':>7} "
-          f"{'custo total':>11} {'sobra':>9} {'margem':>7}")
+          f"{'armaz/mês':>9} {'custo total':>11} {'sobra':>9} {'margem':>7}")
     for x in linhas:
         if x.get("custo_aquisicao") is None:
             print(f"  {x['sku']:<16} {brl(x['preco']):>9}  sem custo cadastrado")
@@ -906,9 +932,14 @@ def v_custo(a):
         if x.get("custo_total") is None:
             print(f"  {x['sku']:<16} {brl(x['preco']):>9}  sem ASIN para Product Fees")
             continue
+        armz = brl(x["armazenagem_mes"]) if x.get("armazenagem_mes") is not None else "-"
         print(f"  {x['sku']:<16} {brl(x['preco']):>9} {brl(x['custo_aquisicao']):>10} "
-              f"{brl(x['comissao']):>9} {brl(x['fba']):>7} {brl(x['custo_total']):>11} "
+              f"{brl(x['comissao']):>9} {brl(x['fba']):>7} {armz:>9} {brl(x['custo_total']):>11} "
               f"{brl(x['sobra']):>9} {x['margem_pct']}%")
+    print("\nOBS: armazenagem/mês = volume da embalagem (catálogo) × R$ 75/m³ (<0,01 m³) ou "
+          "R$ 37,50/m³ (≥0,01 m³) — tabela BR 200612770; >365 dias: +R$ 525/m³. "
+          "Parcelamento (Flexible Customer Financing fee) e outras taxas por pedido só "
+          "aparecem no settlement real (`taxas` / `lucro`).")
     return out
 
 

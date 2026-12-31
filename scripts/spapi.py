@@ -403,6 +403,47 @@ def fees_estimate(asin: str, price: float, *, is_fba: bool = True) -> dict:
 
 # ------------------------------------------------------------------ Fulfillment Inbound (envios FBA)
 
+def catalog_dimensions(asin: str) -> dict:
+    """Dimensões do catálogo (2022-04-01): item/package em cm, volume m³ da embalagem
+    e armazenagem mensal FBA BR (tabela sellercentral 200612770: R$ 75/m³/mês se
+    volume < 0,01 m³; R$ 37,50/m³/mês caso contrário; >365 dias: +R$ 525/m³).
+    """
+    mkt = marketplace_id()
+    r = request("GET", f"/catalog/2022-04-01/items/{asin}",
+                params={"marketplaceIds": mkt, "includedData": "dimensions"}, timeout=60)
+    out: dict = {"asin": asin}
+
+    def _cm(m):
+        if not m:
+            return None
+        v = float(m.get("value") or 0)
+        u = (m.get("unit") or "").lower()
+        if u.startswith("inch"):
+            v *= 2.54
+        elif u.startswith("millimeter"):
+            v /= 10
+        elif u.startswith("feet") or u.startswith("foot"):
+            v *= 30.48
+        return round(v, 2)
+
+    for x in r.get("dimensions") or []:
+        for esc in ("item", "package"):
+            v = x.get(esc) or {}
+            L, W, H = _cm(v.get("length")), _cm(v.get("width")), _cm(v.get("height"))
+            if not (L and W and H):
+                continue
+            vol = round(L * W * H / 1_000_000, 5)
+            taxa = 75.0 if vol < 0.01 else 37.5
+            out[esc] = {"cm": [L, W, H], "volume_m3": vol, "taxa_m3": taxa,
+                        "armazenagem_mes": round(vol * taxa, 2)}
+    p = out.get("package") or out.get("item")
+    if p:
+        out["volume_m3"] = p["volume_m3"]
+        out["taxa_m3"] = p["taxa_m3"]
+        out["armazenagem_mes"] = p["armazenagem_mes"]
+    return out
+
+
 def inbound_shipments(days_back: int = 400) -> list[dict]:
     """Envios FBA (Fulfillment Inbound v0): getShipments + getShipmentItems por envio.
 

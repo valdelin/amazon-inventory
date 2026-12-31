@@ -61,6 +61,15 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   6,90 + 5,85 = 12,75; protetor 15% 14,10 + 13,86 = 27,96; lixeira 12% 13,20 +
   17,86 = 31,06). No `lucro` e no dashboard as taxas vêm do **settlement real**
   do cache (quando existir).
+- **Armazenagem — não vem no Product Fees**: o `custo` tem a coluna
+  `armaz/mês` = volume da **embalagem** (`catalog/2022-04-01` dimensions) × taxa
+  BR da sellercentral 200612770 (R$ 75/m³/mês se volume < 0,01 m³; R$ 37,50/m³/mês
+  se ≥ 0,01 m³; >365 dias: +R$ 525/m³). Yomi 31/12/2026: lixeira 0,02876 m³ →
+  R$ 1,08/mês; cesto 0,01832 → R$ 0,69; protetor 0,01348 → R$ 0,51; mousepad
+  0,00262 → R$ 0,20. Cache em `cache/dimensoes_sku.json`.
+- **Outras taxas fora do estimate**: o settlement real da Yomi (dez/2026) mostra
+  `Flexible Customer Financing fee` (parcelamento) −R$ 14,85 — só aparece no
+  settlement (`taxas` / `lucro`), não na Product Fees.
 - **`lucro` corrigido**: settlement é negativo = custo; o cálculo agora **soma**
   a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026: R$ 5.863,38
   (cobertura de custo 42,1% — falta o cesto).
