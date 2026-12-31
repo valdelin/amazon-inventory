@@ -74,8 +74,10 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
   descontinuado) e Inbound v2024-03-20 (`transportationOptions`) dá 403 no app
   atual. Os valores são registrados em `cache/fretes_envio.json` (`shipmentId →
   valor`) e `fretes_por_sku()` rateia por unidade entre os itens do envio
-  (`custo` e `lucro`). Registrado: FBA1B0ZP1MQ7 = R$ 96,33 (100 un lixeira →
-  R$ 0,9633/un).
+  (`custo` e `lucro`). Registrados (Seller Central, 31/12/2026):
+  FBA1B0ZP1MQ7 = R$ 96,33 (lixeira 100 un → R$ 0,9633/un);
+  FBA19YL174FY = R$ 217,08 (cesto 600 un → R$ 0,3618/un);
+  FBA19T3M71TC (protetor 48 un) e FBA19SVGGXK8 (mousepad 122 un) = R$ 0,00.
 - **Armazenagem — não vem no Product Fees**: o `custo` tem a coluna
   `armaz/mês` = volume da **embalagem** (`catalog/2022-04-01` dimensions) × taxa
   BR da sellercentral 200612770 (R$ 75/m³/mês se volume < 0,01 m³; R$ 37,50/m³/mês
