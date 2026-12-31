@@ -8,6 +8,7 @@ Amazon via **SP-API** (Seller Partner API) e gerar planilhas XLSX.
 | `inventario.py` | Baixa inventário/vendas da Amazon e gera o relatório mensal XLSX |
 | `evolucao.py`   | Lê todos os `relatorio_mensal_*.xlsx` e gera a evolução de vendas com gráficos |
 | `dashboard.py`  | Lê os caches e gera `analytics.html` (dashboard Chart.js, sem servidor) |
+| `dashboard_lojas.py` | Lê os caches de várias lojas (LLOD + YOMI) e gera `analytics_lojas.html` (consolidado, por loja) |
 | `coleta_mensal.sh` | Roda `--mensal` + `dashboard.py` de forma agendada (systemd timer) |
 | `coleta_diaria.sh`  | Coleta o mês corrente até hoje, todo dia 06:15 (timer systemd user `amazon-inventory-diario`) |
 | `coleta_semanal.sh` | Regenera o dashboard (snapshot semanal, sem xlsx), seg 06:30 (timer `amazon-inventory-semanal`) |
@@ -231,6 +232,8 @@ Além dos relatórios, o projeto expõe uma **facade única** para o agente Amaz
 - `precificar [--aplicar]` — **rotina de preço**: em destaque sobe R$ 1,00; fora do
   destaque, alvo é o FOEP; respeita mínimo/máximo da Amazon; ignora SKU sem mínimo
   e sem BUYABLE. **Dry-run por padrão**; só `--aplicar` envia PATCH de preço.
+- `envios [--atualizar]` — envios FBA (Fulfillment Inbound v0): shipment, SKU, enviado/recebido;
+- `custo [--sku SKU]` — custo total por SKU: aquisição (cadastro) + taxas do marketplace (Product Fees).
 
 Detalhes, limites de API e timer de 20 min sugerido:
 [docs/verbos-spapi-e-precificacao.md](docs/verbos-spapi-e-precificacao.md).

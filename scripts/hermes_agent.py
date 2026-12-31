@@ -22,6 +22,8 @@ Verbos
   preco-minimo <SKU|ASIN> [--custo R$] [--imposto %] [--margem %]   preço mínimo (motor SSK)
   radar <SKU|ASIN>        ofertas, buy-box e FOEP (destaque) do ASIN
   precificar [--aplicar]  rotina de preço: em destaque sobe R$1; fora, alvo FOEP
+  envios [--atualizar]    envios FBA (Fulfillment Inbound v0): SKUs enviados/recebidos
+  custo [--sku SKU]       custo total por SKU: aquisição + taxas do marketplace
   coletar [--start D --end D] [--timeout-min N]   (rede, leitura) baixa o mês e regenera o dashboard
   dashboard               regenera analytics.html
 
@@ -464,7 +466,7 @@ def v_lucro(a):
         "cobertura_custo": {"percentual_faturamento": round(100 * cobertos / s["total"], 1) if s["total"] else 0,
                             "skus_com_custo": len(cad), "skus_vendidos": len(prods),
                             "sem_custo": sem_custo[:20]},
-        "lucro_bruto_estimado": round(s["total"] - (taxas or 0.0) - costo_total, 2),
+        "lucro_bruto_estimado": round(s["total"] + (taxas or 0.0) - costo_total, 2),
         "avisos": [],
     }
     if taxas is None:
@@ -821,6 +823,95 @@ def v_radar(a):
     return out
 
 
+# ---------------------------------------------------------------- envios e custo
+
+ENVIOS_PATH = ROOT / "cache" / "envios_fba.json"
+
+
+def v_envios(a):
+    """Envios FBA (Fulfillment Inbound v0): lista envios SKU/quantidade.
+    Usa o cache local; `--atualizar` busca da SP-API (leitura) e regrava o cache.
+    """
+    if a.atualizar or not ENVIOS_PATH.is_file():
+        try:
+            envios = spapi.inbound_shipments(days_back=a.dias)
+        except spapi.SpApiError as exc:
+            raise SystemExit(f"SP-API: {exc}")
+        ENVIOS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        ENVIOS_PATH.write_text(json.dumps({"fonte": "Fulfillment Inbound v0 getShipments",
+                                           "envios": envios}, ensure_ascii=False, indent=1),
+                               encoding="utf-8")
+        fonte = "SP-API"
+    else:
+        envios = json.loads(ENVIOS_PATH.read_text(encoding="utf-8")).get("envios") or []
+        fonte = "cache"
+    mostrar = envios if a.todos else [e for e in envios if e.get("status") == "CLOSED"]
+    out = {"fonte": fonte, "total": len(envios),
+           "closed": sum(1 for e in envios if e.get("status") == "CLOSED"),
+           "envios": mostrar}
+    print(f"Envios FBA — {out['closed']} CLOSED de {out['total']} registros ({fonte})"
+          + ("" if a.todos else "; --todos mostra os cancelados"))
+    for e in mostrar:
+        it = "; ".join(f"{i['sku']} {i['enviado']}→{i['recebido']}" for i in e["itens"])
+        print(f"  {e['shipmentId']} | {e['nome']} | {e['status']} | {it}")
+    return out
+
+
+def v_custo(a):
+    """Custo total por SKU = custo de aquisição (cadastro) + taxas do marketplace
+    (Product Fees no preço da listagem: comissão + FBA/outras) → sobra e margem.
+    """
+    idx = index()
+    if not idx:
+        raise SystemExit("nenhum cache em cache/ — rode `coletar`")
+    key = list(idx)[-1]
+    last = load_month(key, idx)
+    listings = listings_of(last["payload"])
+    cad = inv.load_cadastro()
+    alvo = {s.upper() for s in a.sku} if a.sku else None
+    linhas = []
+    for l in listings:
+        sku = l["sku"]
+        if alvo and sku.upper() not in alvo:
+            continue
+        if str(l.get("status") or "").lower() != "active":
+            continue
+        preco = float(l.get("preco") or 0.0)
+        custo = cad.get(sku)
+        linha = {"sku": sku, "asin": l.get("asin"), "nome": (l.get("nome") or "")[:60],
+                 "preco": preco, "custo_aquisicao": custo}
+        if custo is not None and l.get("asin"):
+            try:
+                f = spapi.fees_estimate(l["asin"], preco, is_fba=True)
+                linha.update({"comissao": f["comissao"], "fba": f["outras"],
+                              "taxas_marketplace": f["total"],
+                              "custo_total": round(custo + f["total"], 2),
+                              "sobra": round(preco - custo - f["total"], 2),
+                              "margem_pct": round(100 * (preco - custo - f["total"]) / preco, 1)
+                              if preco else None})
+            except spapi.SpApiError as exc:
+                linha["erro_taxas"] = str(exc)
+        linhas.append(linha)
+    out = {"mes_referencia_preco": key, "linhas": linhas}
+    print(f"Custo total por SKU — aquisição + taxas do marketplace (preço da listagem de {key})")
+    print(f"  {'SKU':<16} {'preço':>9} {'aquisição':>10} {'comissão':>9} {'FBA':>7} "
+          f"{'custo total':>11} {'sobra':>9} {'margem':>7}")
+    for x in linhas:
+        if x.get("custo_aquisicao") is None:
+            print(f"  {x['sku']:<16} {brl(x['preco']):>9}  sem custo cadastrado")
+            continue
+        if "erro_taxas" in x:
+            print(f"  {x['sku']:<16} ERRO taxas: {x['erro_taxas']}")
+            continue
+        if x.get("custo_total") is None:
+            print(f"  {x['sku']:<16} {brl(x['preco']):>9}  sem ASIN para Product Fees")
+            continue
+        print(f"  {x['sku']:<16} {brl(x['preco']):>9} {brl(x['custo_aquisicao']):>10} "
+              f"{brl(x['comissao']):>9} {brl(x['fba']):>7} {brl(x['custo_total']):>11} "
+              f"{brl(x['sobra']):>9} {x['margem_pct']}%")
+    return out
+
+
 # ---------------------------------------------------------------- rotina de preço
 
 def _load_estado_preco() -> dict:
@@ -1072,6 +1163,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sku", action="append", default=None, help="restringe a SKUs (repetível)")
     sp.add_argument("--janela-min", type=int, default=20)
     sp.add_argument("--passo", type=float, default=1.0)
+    sp = add("envios", v_envios, "envios FBA (Fulfillment Inbound v0): SKUs/quantidades")
+    sp.add_argument("--atualizar", action="store_true", help="busca da SP-API e regrava o cache")
+    sp.add_argument("--dias", type=int, default=400)
+    sp.add_argument("--todos", action="store_true", help="inclui CANCELLED/rascunhos")
+    sp = add("custo", v_custo, "custo total por SKU: aquisição + taxas do marketplace")
+    sp.add_argument("--sku", action="append", default=None)
     sp = add("coletar", v_coletar, "baixa o mês da Amazon (rede, leitura) e regenera o dashboard")
     sp.add_argument("--start", default=None)
     sp.add_argument("--end", default=None)

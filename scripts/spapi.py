@@ -401,6 +401,49 @@ def fees_estimate(asin: str, price: float, *, is_fba: bool = True) -> dict:
     }
 
 
+# ------------------------------------------------------------------ Fulfillment Inbound (envios FBA)
+
+def inbound_shipments(days_back: int = 400) -> list[dict]:
+    """Envios FBA (Fulfillment Inbound v0): getShipments + getShipmentItems por envio.
+
+    Leitura. Obs.: o NextToken do v0 repete a mesma página (não paginar por ele) —
+    pega a 1ª página e deduplica por ShipmentId; itens idem (só 1ª página).
+    Status CLOSED = envio realizado; CANCELLED = rascunho/cancelado (não conta).
+    """
+    mkt = marketplace_id()
+    status = ("WORKING,READY_TO_SHIP,IN_TRANSIT,DELIVERED,CHECKED_IN,RECEIVING,"
+              "CLOSED,CANCELLED")
+    agora = datetime.now(timezone.utc)
+    r = request("GET", "/fba/inbound/v0/shipments", params={
+        "MarketplaceId": mkt, "QueryType": "DATE_RANGE",
+        "LastUpdatedAfter": (agora - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "LastUpdatedBefore": (agora + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ShipmentStatusList": status, "PageSize": 50}, timeout=60)
+    data = (r.get("payload") or {}).get("ShipmentData") or []
+    envios, vistos = [], set()
+    for s in sorted(data, key=lambda x: x.get("ShipmentName") or ""):
+        sid = s.get("ShipmentId")
+        if not sid or sid in vistos:
+            continue
+        vistos.add(sid)
+        it = request("GET", f"/fba/inbound/v0/shipments/{sid}/items",
+                     params={"MarketplaceId": mkt, "PageSize": 50}, timeout=60)
+        por: dict = {}
+        for i in (it.get("payload") or {}).get("ItemData") or []:
+            k = i.get("SellerSKU")
+            if not k:
+                continue
+            e = por.setdefault(k, {"sku": k, "enviado": 0, "recebido": 0,
+                                   "fnsku": i.get("FulfillmentNetworkSKU")})
+            e["enviado"] += int(i.get("QuantityShipped") or 0)
+            e["recebido"] += int(i.get("QuantityReceived") or 0)
+        envios.append({"shipmentId": sid, "nome": s.get("ShipmentName"),
+                       "status": s.get("ShipmentStatus"),
+                       "fc": s.get("DestinationFulfillmentCenterId"),
+                       "itens": sorted(por.values(), key=lambda x: x["sku"])})
+    return envios
+
+
 # ------------------------------------------------------------------ Finances
 
 def financial_event_groups(since_iso: str, max_pages: int = 20) -> list[dict]:

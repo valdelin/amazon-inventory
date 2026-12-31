@@ -27,7 +27,53 @@ decisão de preço). Testes offline em `tests/test_preco.py`.
 
 ./scripts/hermes_agent.py precificar [--aplicar] [--forcar] [--sku SKU]... [--janela-min 20] [--passo 1.00]
     # rotina de preço — DRY-RUN por padrão; só --aplicar envia PATCH à Amazon
+
+./scripts/hermes_agent.py envios [--atualizar] [--dias 400] [--todos]
+    # envios FBA (Fulfillment Inbound v0 getShipments + getShipmentItems): shipment,
+    # SKU, enviado/recebido. Lê cache/envios_fba.json; --atualizar busca da SP-API.
+
+./scripts/hermes_agent.py custo [--sku SKU]
+    # custo total por SKU = aquisição (cache/cadastro_custo.csv) + taxas do
+    # marketplace (Product Fees no preço da listagem: comissão + FBA/outras)
+    #   → custo total, sobra e margem %
 ```
+
+## Custo do produto e envios (decisões 31/12/2026)
+
+- **Custo de aquisição**: `cache/cadastro_custo.csv` (`SKU;custo`), extraído das
+  **NFs de compra** em `~/Documents/ECOM/YOMI LOJA AMAZON BR/CONTADOR`:
+  ELG 55.055 (mousepad 122×24,99), Camesa 319.304 (protetor 48×58,95),
+  Camesa 325.619 (lixeira 100×48,02 + IPI → 51,14/un). Cesto (`V6-HHG6-18ZS`)
+  fica **pendente**: NF 221 ELEFANT diz 3,50/un (total 2.100,00) mas o boleto do
+  mesmo fornecedor é R$ 18.900,00 = 31,50/un — divergência 10× a confirmar.
+- **NF de remessa para a Amazon** = "Outras Saídas — Remessa para Depósito
+  Temporário" (CFOP 5949): valor declarado é preço de venda, **frete e ICMS
+  R$ 0,00** → **não entra no custo**; serve para conferir o que foi enviado.
+- **Envios FBA pela SP-API**: `Fulfillment Inbound v0` funciona
+  (`getShipments` + `getShipmentItems`) — 9 registros na Yomi: 4 CLOSED (mousepad
+  122 em 10/12; protetor 48→54 em 14/10; cesto 600 em 25/11; lixeira 100→99 em
+  14/12) e 5 CANCELLED (rascunhos do cesto em XCV9). **`Fulfillment Inbound
+  v2024-03-20` e `Shipment Invoicing BR` dão 403** no papel atual.
+  Pitfall: o `NextToken` do v0 devolve a **mesma página** — não paginar por ele;
+  pegar a 1ª página e deduplicar por `ShipmentId`.
+- **Taxas do marketplace no custo**: Product Fees no preço da listagem
+  (ex.: Yomi 31/12 — cesto comissão 12% 6,72 + FBA 6,05 = 12,77; mousepad 15%
+  6,90 + 5,85 = 12,75; protetor 15% 14,10 + 13,86 = 27,96; lixeira 12% 13,20 +
+  17,86 = 31,06). No `lucro` e no dashboard as taxas vêm do **settlement real**
+  do cache (quando existir).
+- **`lucro` corrigido**: settlement é negativo = custo; o cálculo agora **soma**
+  a taxa (antes subtraía e somava o custo em dobro). Yomi dez/2026: R$ 5.863,38
+  (cobertura de custo 42,1% — falta o cesto).
+
+## Dashboard das duas lojas (`dashboard_lojas.py`)
+
+`dashboard.py` gera `analytics.html` de UMA loja. `dashboard_lojas.py` (raiz do
+repo) lê os caches de **várias** lojas e gera `analytics_lojas.html`:
+cards consolidados + por loja, evolução mensal por loja (faturamento e
+pedidos), tabela mês a mês com total, top SKUs, taxas por tipo e estoque por
+loja. Default: `LLOD` = esta pasta, `YOMI` = `../amazon-inventory-yomi`;
+`--loja NOME=PASTA` para qualquer outra. Só lê caches locais; mês sem cache
+aparece como "—" (não é zero); lucro estimado só considera meses com settlement.
 
 `cache/precificacao_config.json` (opcional, fora do git) guarda os defaults do
 `preco-minimo`: `{"imposto_pct": 12, "margem_pct": 5}`.

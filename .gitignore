@@ -13,3 +13,4 @@ relatorio_mensal_*.xlsx
 evolucao_de_vendas.xlsx
 # Dashboard com dados reais (nao versionar)
 analytics.html
+analytics_lojas.html

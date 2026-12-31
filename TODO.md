@@ -25,6 +25,20 @@ Sondagens usadas para o acesso: `~/.hermes/profiles/linus/cache/scratch/probe_ca
   `~/.local/state/amazon-inventory/preco_auditoria.jsonl`
 - [x] Correções de coleta/settlements de dez/2026 (janela, 403, diagnóstico,
   retry/DNS) — `634a874`
+- [x] `envios` — envios FBA via Fulfillment Inbound v0 (`getShipments` +
+  `getShipmentItems`; cache `cache/envios_fba.json`; `--atualizar` busca da API).
+  Fluxo OK; `Fulfillment Inbound v2024-03-20` e `Shipment Invoicing BR` = 403.
+- [x] `custo` — custo total por SKU = custo de aquisição (cadastro) + taxas do
+  marketplace (Product Fees: comissão + FBA) → sobra/margem. NFs de remessa não
+  entram no custo (frete/ICMS R$ 0; valor declarado é preço de venda).
+- [x] `dashboard_lojas.py` — analytics das duas lojas (LLOD + YOMI) num HTML
+  (`analytics_lojas.html`): consolidado + por loja, evolução mensal, tabela
+  mês a mês, top SKUs, taxas e estoque. Também corrigido o sinal do `lucro`
+  (settlement negativo somava em vez de descontar).
+- [x] Custos Yomi das NFs de compra (`CONTADOR`): mousepad 24,99; protetor
+  58,95; lixeira 51,14 (c/ IPI). **Pendente cesto V6-HHG6-18ZS**: NF 221
+  ELEFANT diz 3,50/un (total 2.100,00) x boleto 18.900,00 = 31,50/un — 10× de
+  divergência, confirmar com o dono/fornecedor.
 
 ## Pendências operacionais (dependem do dono)
 
