@@ -17,6 +17,8 @@ Verbos
   estoque [--mes AAAA-MM] estoque FBA (AFN) do cache + listagens ativas
   taxas [--mes AAAA-MM]   taxas Amazon por tipo (settlements do cache)
   lucro [--mes AAAA-MM]   margem bruta estimada (usa custo cadastrado)
+  dre [--mes AAAA-MM]     DRE do mês: impostos, taxas, CPV, MC, fixos, break-even
+  cenario <SKU|ASIN> [preço] [--fbm]  cenário de preço: sobra, piso, FOEP e veredito
   repasses [--desde D] [--detalhe]   repasses Amazon (financialEventGroups + composição)
   simular <SKU|ASIN> <preço> [--fbm]   taxas estimadas (Product Fees) + lucro (custo cadastrado)
   preco-minimo <SKU|ASIN> [--custo R$] [--imposto %] [--margem %]   preço mínimo (motor SSK)
@@ -61,6 +63,7 @@ import inventario as inv  # noqa: E402
 import dashboard as dsh  # noqa: E402
 import spapi  # noqa: E402
 import preco  # noqa: E402
+import dre  # noqa: E402
 
 logging.getLogger().setLevel(logging.WARNING)
 LOG_DIR = Path.home() / ".local/state" / ROOT.name
@@ -547,6 +550,192 @@ def v_lucro(a):
     return out
 
 
+def v_dre(a):
+    """DRE do mês (portada do SSK consolidated-dre): faturamento → impostos →
+    comissões/FBA → CPV → insumos → margem de contribuição → fixos → resultado."""
+    idx = index()
+    if not idx:
+        raise SystemExit("nenhum cache em cache/ — rode `coletar`")
+    key = norm_month(a.mes if a.mes else "ultimo", idx)
+    m = load_month(key, idx)
+    s = m["summary"]
+    prods = products_of(m)
+    cad = inv.load_cadastro()
+    extras = _custos_extras()
+    frete_map = fretes_por_sku()
+    aliq = _aliquota_do_mes(key, idx)
+    if not aliq.get("ok"):
+        raise SystemExit("imposto não calculado: "
+                         + "; ".join(aliq.get("avisos") or [str(aliq.get("motivo"))]))
+    taxa = aliq.get("aliquota_ajustada", aliq.get("aliquota", 0.0))
+    faturamento = float(s["total"])
+    impostos = round(faturamento * taxa, 2)
+    fe = fees_of(m["payload"])
+    comissao = fba = outras = 0.0
+    for tipo, val in fe.items():
+        low = tipo.lower()
+        if "commission" in low:
+            comissao += -val
+        elif "fulfillment" in low or "fba" in low:
+            fba += -val
+        else:
+            outras += -val
+    cpv = insumos = cobertos = 0.0
+    sem_custo = []
+    for p in prods:
+        c = cad.get(p["sku"])
+        if c is None:
+            sem_custo.append(p["sku"])
+            continue
+        u = p["unidades"]
+        cpv += c * u
+        insumos += (extras["preparo_un"] + frete_map.get(p["sku"], extras["frete_un"])) * u
+        cobertos += p["total"]
+    fixos = extras.get("custo_fixo_mensal", 0.0)
+    r = dre.dre_consolidado(faturamento=faturamento, impostos=impostos,
+                            comissao_amazon=comissao, fba=fba, outras_taxas_amazon=outras,
+                            cpv=cpv, insumos_expedicao=insumos, custos_fixos=fixos)
+    avisos = list(aliq.get("avisos") or [])
+    if not fe:
+        avisos.append("sem settlements no cache: comissões/FBA = 0 — imposto, CPV e margem são estimativa")
+    if faturamento and cobertos < faturamento:
+        avisos.append(f"só {round(100 * cobertos / faturamento, 1)}% do faturamento tem custo "
+                      "cadastrado — CPV e insumos subestimados")
+    out = {"mes": key,
+           "aliquota": {"regime": aliq.get("regime"), "valor": round(taxa, 4),
+                        "faixa": aliq.get("faixa"), "rbt12": aliq.get("rbt12"),
+                        "fonte": aliq.get("fonte"), "breakdown": aliq.get("breakdown")},
+           "dre": r, "sem_custo": sem_custo[:20], "avisos": avisos}
+    rot_imp = f"(-) impostos ({aliq.get('regime') or '?'} {round(taxa * 100, 2)}%)"
+    print(f"DRE estimada — {label(key)}")
+    print(f"  {'faturamento bruto':<44} {brl(faturamento):>14}")
+    print(f"  {rot_imp:<44} {brl(-impostos):>14}")
+    print(f"  {'(-) comissões Amazon':<44} {brl(-comissao):>14}")
+    print(f"  {'(-) tarifas FBA':<44} {brl(-fba):>14}")
+    print(f"  {'(-) outras taxas Amazon':<44} {brl(-outras):>14}")
+    print(f"  {'(-) CPV (aquisição dos produtos vendidos)':<44} {brl(-r['cpv']):>14}")
+    print(f"  {'(-) insumos de expedição (preparo + frete)':<44} {brl(-r['insumos_expedicao']):>14}")
+    print(f"  {'(=) margem de contribuição':<44} {brl(r['margem_contribuicao']):>14}"
+          f"  ({r['margem_contribuicao_pct']}%)")
+    print(f"  {'(-) custos fixos mensais':<44} {brl(-r['custos_fixos']):>14}")
+    print(f"  {'(=) resultado operacional':<44} {brl(r['resultado_operacional']):>14}"
+          f"  ({r['resultado_pct']}%)")
+    if r.get("break_even_faturamento") is not None:
+        print(f"  break-even de faturamento: {brl(r['break_even_faturamento'])}")
+    else:
+        print("  break-even: não calculável (margem de contribuição <= 0)")
+    print(f"  fonte do imposto: {aliq.get('fonte')}")
+    for w in avisos:
+        print(f"  AVISO: {w}")
+    print(f"  {dre.TAX_DISCLAIMER}")
+    return out
+
+
+def v_cenario(a):
+    """Cenário de preço (SSK scenario-verdict / unit-cost-scenario): sobra por
+    unidade a um preço, piso de equilíbrio, FOEP/buy-box e veredito."""
+    sku, asin, nome = _resolve_produto(a.produto)
+    if not asin:
+        raise SystemExit(f"não achei ASIN para {a.produto!r} — passe o ASIN")
+    idx = index()
+    key = norm_month("ultimo", idx) if idx else None
+    aliq = _aliquota_do_mes(key, idx)
+    taxa = aliq.get("aliquota_ajustada", aliq.get("aliquota", 0.0)) if aliq.get("ok") else 0.0
+    if getattr(a, "imposto", None) is not None:
+        taxa = _parse_pct(a.imposto, "--imposto")
+    cad = inv.load_cadastro()
+    custo = a.custo if getattr(a, "custo", None) is not None else (cad.get(sku) if sku else None)
+    if custo is None:
+        raise SystemExit("sem custo para este SKU: cadastre em cache/cadastro_custo.csv ou passe --custo")
+    extras = _custos_extras()
+    frete_map = fretes_por_sku()
+    prep = extras["preparo_un"]
+    fr = frete_map.get(sku, extras["frete_un"])
+    custo_total = round(custo + prep + fr, 2)
+    try:
+        sid = spapi.seller_id()
+        listing = spapi.listing_item(sid, sku) if sku else None
+    except spapi.SpApiError:
+        sid, listing = None, None
+    preco = None
+    if a.preco:
+        try:
+            preco = float(str(a.preco).replace(",", "."))
+        except ValueError:
+            raise SystemExit(f"preço inválido: {a.preco!r}")
+    if preco is None and listing:
+        preco = listing.get("our_price")
+    if not preco or preco <= 0:
+        raise SystemExit("preço não informado e listagem sem preço atual — passe: cenario SKU 79.90")
+    preco = float(preco)
+    try:
+        fees = spapi.fees_estimate(asin, preco, is_fba=not a.fbm)
+    except spapi.SpApiError as exc:
+        raise SystemExit(f"SP-API: {exc}")
+    impostos = round(preco * taxa, 2)
+    sobra = round(preco - fees["total"] - custo_total - impostos, 2)
+    margem = round(100 * sobra / preco, 1)
+    com_rate = fees["comissao"] / preco if preco else 0.0
+    den = 1 - com_rate - taxa
+    piso = round((custo_total + fees["outras"]) / den, 2) if den > 0 else None
+    foep = None
+    if sku:
+        try:
+            foep = spapi.foep_batch([sku]).get(sku)
+        except spapi.SpApiError:
+            foep = None
+    meta = _preco_config().get("margem_pct")
+    meta = float(meta) if meta is not None else None
+    if sobra < 0:
+        veredito = f"Não vale com este custo: prejuízo de {brl(abs(sobra))} por unidade."
+    elif sobra == 0:
+        veredito = "Não vale com este custo: não sobra nada por unidade."
+    elif meta is not None and margem < meta:
+        veredito = (f"Dá lucro, mas abaixo da sua meta: sobra {brl(sobra)} por unidade "
+                    f"(margem {margem}%, meta {meta}%).")
+    else:
+        veredito = f"Os números fecham: sobra {brl(sobra)} por unidade (margem {margem}%)."
+    bb = None
+    if foep:
+        bb = {"foep": foep.get("foep"), "destaque_seller": foep.get("destaque_seller"),
+              "destaque_preco": foep.get("destaque_preco"),
+              "destaque_nosso": bool(sid and foep.get("destaque_seller") == sid),
+              "status": foep.get("result_status")}
+        if foep.get("foep") is not None:
+            bb["acima_do_foep"] = preco > float(foep["foep"])
+    out = {"sku": sku, "asin": asin, "nome": nome, "preco": preco,
+           "canal": "FBM" if a.fbm else "FBA",
+           "custo_aquisicao": custo, "preparo": prep, "frete": fr,
+           "custo_total": custo_total, "fees": fees,
+           "imposto_pct": round(taxa * 100, 2), "impostos": impostos,
+           "sobra": sobra, "margem_pct": margem, "piso_equilibrio": piso,
+           "foep": bb, "veredito": veredito,
+           "preco_atual": listing.get("our_price") if listing else None,
+           "avisos": list(aliq.get("avisos") or [])}
+    print(f"Cenário — {sku or asin} ({asin}){(' ' + nome[:50]) if nome else ''}")
+    print(f"  preço a testar: {brl(preco)} [{out['canal']}]"
+          f" | preço atual da listagem: {brl(out['preco_atual']) if out['preco_atual'] is not None else '—'}")
+    print(f"  custo: aquisição {brl(custo)} + preparo {brl(prep)} + frete {brl(fr)} = {brl(custo_total)}")
+    print(f"  taxas (Product Fees): comissão {brl(fees['comissao'])} ({round(com_rate*100,1)}%)"
+          f" + FBA {brl(fees['outras'])} = {brl(fees['total'])}")
+    print(f"  imposto ({round(taxa*100,2)}% — {aliq.get('regime')}): {brl(impostos)}")
+    print(f"  → sobra {brl(sobra)} por unidade (margem {margem}%)")
+    if piso is not None:
+        print(f"  piso de equilíbrio (sobra zero): {brl(piso)}")
+    if bb:
+        dest = "NOSSA" if bb["destaque_nosso"] else (bb.get("destaque_seller") or "—")
+        print(f"  buy box: destaque {dest}"
+              + (f" a {brl(bb['destaque_preco'])}" if bb.get("destaque_preco") else "")
+              + f" | FOEP: {brl(bb['foep']) if bb.get('foep') is not None else '—'}"
+              f" ({bb.get('status')})")
+        if bb.get("acima_do_foep"):
+            print(f"  AVISO: preço acima do FOEP ({brl(bb['foep'])}) — tende a não ficar em destaque")
+    print(f"  veredito: {veredito}")
+    for w in out["avisos"]:
+        print(f"  AVISO: {w}")
+    return out
+
+
 def v_coletar(a):
     if bool(a.start) != bool(a.end):
         raise SystemExit("--start e --end vão juntos (ou nenhum: janela padrão = 1º do mês até hoje)")
@@ -621,6 +810,73 @@ def _preco_config() -> dict:
         except Exception:
             return {}
     return {}
+
+
+def _impostos_config() -> dict:
+    """Config de imposto da loja: cache/impostos_config.json
+    {"regime": "simples"|"presumido", "rbt12": null|R$, "imposto_pct": null|%,
+     "icms_st": false, "monofasico": false}.
+    """
+    p = ROOT / "cache" / "impostos_config.json"
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def _mes_anterior(key: str, n: int) -> str:
+    y, m = int(key[:4]), int(key[5:7])
+    total = y * 12 + (m - 1) - n
+    return f"{total // 12:04d}-{total % 12 + 1:02d}"
+
+
+def _rbt12_do_mes(key: str, idx: dict) -> tuple:
+    """RBT12 de `key` = soma das vendas dos 12 meses ANTERIORES (caches disponíveis).
+    Devolve (valor, nº de meses com cache)."""
+    total, meses = 0.0, 0
+    for i in range(1, 13):
+        k2 = _mes_anterior(key, i)
+        if k2 in idx:
+            total += load_month(k2, idx)["summary"]["total"]
+            meses += 1
+    return round(total, 2), meses
+
+
+def _aliquota_do_mes(key: str | None, idx: dict) -> dict:
+    """Alíquota efetiva de imposto do mês (impostos_config.json; senão Simples +
+    RBT12 calculado dos caches). Devolve dict com 'ok', 'aliquota'/'aliquota_ajustada',
+    'breakdown', 'fonte' e 'avisos'."""
+    cfg = _impostos_config()
+    if cfg.get("imposto_pct") is not None:
+        pct = float(cfg["imposto_pct"]) / 100.0
+        return {"ok": True, "regime": "manual", "aliquota": pct, "aliquota_ajustada": pct,
+                "breakdown": {}, "fonte": "cache/impostos_config.json (imposto_pct)",
+                "avisos": ["alíquota fixa definida em impostos_config.json (imposto_pct)"]}
+    avisos: list[str] = []
+    if cfg.get("rbt12") is not None:
+        rbt12, meses = float(cfg["rbt12"]), 12
+        fonte_rbt = "rbt12 de cache/impostos_config.json"
+    elif key:
+        rbt12, meses = _rbt12_do_mes(key, idx)
+        fonte_rbt = f"RBT12 dos caches ({meses}/12 meses)"
+        if meses < 12:
+            avisos.append(f"RBT12 aproximado: {meses} de 12 meses de cache antes de {key} "
+                          "— informe rbt12 em cache/impostos_config.json para precisão")
+    else:
+        rbt12, meses, fonte_rbt = 0.0, 0, "sem cache"
+    regime = (cfg.get("regime") or "simples").lower()
+    res = dre.aliquota_efetiva(regime, rbt12,
+                               icms_st=bool(cfg.get("icms_st")),
+                               monofasico=bool(cfg.get("monofasico")),
+                               adicional_irpj=bool(cfg.get("adicional_irpj")))
+    res["rbt12"] = rbt12
+    res["meses_cache_rbt12"] = meses
+    res["fonte"] = fonte_rbt + (" · " + ("cache/impostos_config.json" if cfg else
+                                         "padrão (Simples Anexo I)"))
+    res["avisos"] = list(res.get("avisos") or []) + avisos
+    return res
 
 
 def v_repasses(a):
@@ -713,9 +969,25 @@ def v_simular(a):
     if custo:
         lucro = round(preco_num - fees["total"] - float(custo), 2)
         margem = round(100 * lucro / preco_num, 1) if preco_num else None
+    imposto_val = taxa = None
+    if getattr(a, "imposto", None) is not None:
+        taxa = _parse_pct(a.imposto, "--imposto")
+    else:
+        idx_ = index()
+        al_ = _aliquota_do_mes(norm_month("ultimo", idx_) if idx_ else None, idx_) if idx_ else None
+        if al_ and al_.get("ok"):
+            taxa = al_.get("aliquota_ajustada", al_.get("aliquota"))
+    if taxa is not None:
+        imposto_val = round(preco_num * taxa, 2)
+    lucro_apos = (round(lucro - imposto_val, 2)
+                  if (lucro is not None and imposto_val is not None) else None)
     out = {"sku": sku, "asin": asin, "nome": nome, "preco": preco_num, "canal": canal,
            "taxas": fees, "custo": custo, "lucro_bruto_antes_imposto": lucro,
            "margem_pct": margem,
+           "imposto_pct": round(taxa * 100, 2) if taxa is not None else None,
+           "imposto_valor": imposto_val, "lucro_apos_imposto": lucro_apos,
+           "margem_apos_imposto_pct": round(100 * lucro_apos / preco_num, 1)
+           if lucro_apos is not None else None,
            "avisos": ["taxas são estimativa da Amazon (Product Fees) — não é cobrança garantida"]}
     if not custo:
         out["avisos"].append("custo não cadastrado para o SKU — lucro não calculado "
@@ -727,6 +999,10 @@ def v_simular(a):
     if custo:
         print(f"  custo: {brl(custo)}")
         print(f"  → sobra antes de imposto e frete de compra: {brl(lucro)} ({margem}% do preço)")
+        if out.get("imposto_valor") is not None:
+            print(f"  imposto ({out['imposto_pct']}%): {brl(out['imposto_valor'])}")
+            print(f"  → sobra após imposto: {brl(out['lucro_apos_imposto'])} "
+                  f"({out['margem_apos_imposto_pct']}% do preço)")
     else:
         print("  custo: não cadastrado → lucro não calculado")
     for w in out["avisos"]:
@@ -741,13 +1017,22 @@ def v_preco_minimo(a):
     custo = a.custo if a.custo is not None else (inv.load_cadastro().get(sku) if sku else None)
     if not custo:
         raise SystemExit("sem custo: passe --custo R$ ou cadastre o SKU em cache/cadastro_custo.csv")
+    imposto_avisos: list[str] = []
     if a.imposto is not None:
         imposto = _parse_pct(a.imposto, "--imposto")
+        imposto_fonte = "--imposto"
     elif cfg.get("imposto_pct") is not None:
         imposto = _parse_pct(cfg["imposto_pct"], "imposto_pct (config)")
+        imposto_fonte = "precificacao_config.json"
     else:
-        raise SystemExit('falta o imposto: passe --imposto 12 (12%) ou crie '
-                         'cache/precificacao_config.json com {"imposto_pct": 12}')
+        idx_ = index()
+        al_ = _aliquota_do_mes(norm_month("ultimo", idx_) if idx_ else None, idx_)
+        if not al_.get("ok"):
+            raise SystemExit('falta o imposto: passe --imposto 12 (12%) ou crie '
+                             'cache/impostos_config.json ({"regime": "simples"|"presumido"})')
+        imposto = al_.get("aliquota_ajustada", al_.get("aliquota"))
+        imposto_fonte = al_.get("fonte") or "impostos_config.json"
+        imposto_avisos.extend(al_.get("avisos") or [])
     if a.margem is not None:
         margem = _parse_pct(a.margem, "--margem")
     elif cfg.get("margem_pct") is not None:
@@ -813,7 +1098,9 @@ def v_preco_minimo(a):
     except ValueError as exc:
         raise SystemExit(f"preço mínimo impossível: {exc}")
 
-    avisos = ["estimativa: comissão/FBA vêm do Product Fees (não garantidos); imposto e margem são escolha sua"]
+    avisos = [f"estimativa: comissão/FBA vêm do Product Fees (não garantidos); imposto "
+              f"{round(imposto * 100, 2)}% ({imposto_fonte}) e margem escolhidos"]
+    avisos.extend(imposto_avisos)
     if listing and listing.get("min_allowed") is not None and res["min_price"] < listing["min_allowed"]:
         avisos.append(f"preço mínimo {brl(res['min_price'])} fica ABAIXO do mínimo configurado na "
                       f"Amazon ({brl(listing['min_allowed'])})")
@@ -1245,6 +1532,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("preco")
     sp.add_argument("--fbm", action="store_true")
     sp.add_argument("--custo", type=float, default=None)
+    sp.add_argument("--imposto", type=float, default=None,
+                    help="alíquota em %% (default: impostos_config / RBT12 dos caches)")
+    sp = add("dre", v_dre, "DRE do mês (portada do SSK): impostos, taxas, CPV, MC, fixos, break-even")
+    sp.add_argument("--mes", default=None, help="AAAA-MM (default: último cache)")
+    sp = add("cenario", v_cenario, "cenário de preço: sobra, piso, FOEP/buy-box e veredito")
+    sp.add_argument("produto")
+    sp.add_argument("preco", nargs="?", default=None)
+    sp.add_argument("--fbm", action="store_true")
+    sp.add_argument("--custo", type=float, default=None)
+    sp.add_argument("--imposto", type=float, default=None,
+                    help="alíquota em %% (sobrescreve impostos_config)")
     sp = add("preco-minimo", v_preco_minimo, "preço mínimo viável (motor do SSK)")
     sp.add_argument("produto")
     sp.add_argument("--custo", type=float, default=None)
